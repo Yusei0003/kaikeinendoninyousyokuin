@@ -1658,24 +1658,33 @@ const INLINE_IMPORTS = {
     ],
   },
 };
+function pasteBoxHtml(where) {
+  const staff = where === 'staff';
+  return `<div class="import-pastebox">
+      <label for="import-text"><strong>${staff ? '人事システムの職員名簿をここに貼り付け' : '人事システムの検索結果をここに貼り付け'}</strong>（画面で全体を選んでコピー → ここをクリックして Ctrl＋V。貼り付けると自動で読み込みます）</label>
+      <textarea id="import-text" rows="${staff ? 6 : 4}" spellcheck="false" placeholder="select * from meibo …&#10;番号&#9;区分cd&#9;区分名&#9;…&#9;氏名&#9;ﾌﾘｶﾞﾅ&#9;…"></textarea>
+      <div class="row-actions">
+        <button type="button" class="btn-secondary" id="btn-import-paste">読み込み直す</button>
+        <button type="button" class="btn-secondary" id="btn-import-clear">貼り付けを消す</button>
+        <span class="muted">1行目の「select * from …」はそのままで構いません。列の区切りはタブ（またはカンマ）で判別します。</span>
+      </div>
+    </div>`;
+}
 function openInlineImport(where) {
   const def = INLINE_IMPORTS[where];
-  openModal(def.title, `
+  const staff = where === 'staff';
+  const fileForm = `
     <form class="grid-form" onsubmit="return false">
       <label>取り込む内容
         <select id="import-kind">${def.kinds.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select>
       </label>
-      <label>ファイル（Excel・CSV・テキスト）<input type="file" id="import-file" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
+      <label>${staff ? 'ファイルから取り込む場合（Excel・CSV・テキスト）' : 'ファイル（Excel・CSV・テキスト）'}<input type="file" id="import-file" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
       <label>シート<select id="import-sheet"></select></label>
       <label class="checkbox-label"><input type="checkbox" id="import-create-staff" checked> 台帳にない職員は自動で追加する</label>
     </form>
-    <p class="hint" id="import-kind-hint"></p>
-    <details class="import-paste">
-      <summary>テキストを貼り付けて取り込む（人事システムの画面からコピーした内容など）</summary>
-      <p class="hint">1行目の「select * from …」はそのままで構いません（見出し行を自動で探します）。列の区切りはタブ（またはカンマ）で判別します。</p>
-      <textarea id="import-text" rows="5" spellcheck="false"></textarea>
-      <div class="row-actions"><button type="button" class="btn-primary" id="btn-import-paste">貼り付けた内容を読み込む</button></div>
-    </details>
+    <p class="hint" id="import-kind-hint"></p>`;
+  openModal(def.title, `
+    ${staff ? pasteBoxHtml(where) + fileForm : fileForm + pasteBoxHtml(where)}
     <div class="row-actions">
       <button type="button" class="btn-secondary" id="btn-import-template">取込用のひな形をダウンロード</button>
       <span class="muted">ほかの種類（年数確認データ・科目など）は「Excel取込」タブから取り込めます。</span>
@@ -1690,11 +1699,20 @@ function openInlineImport(where) {
   };
   showHint();
   impEl('import-file').onchange = onImportFile;
-  impEl('btn-import-paste').onclick = onImportPaste;
+  bindPasteBox();
   impEl('import-kind').onchange = () => { showHint(); renderImportPreview(); };
   impEl('import-sheet').onchange = renderImportPreview;
   impEl('import-create-staff').onchange = renderImportPreview;
   impEl('btn-import-template').onclick = downloadImportTemplate;
+  if (staff) impEl('import-text').focus();
+}
+/** 貼り付け欄：貼り付けたら自動で読み込む */
+function bindPasteBox() {
+  const ta = impEl('import-text');
+  ta.onpaste = () => setTimeout(() => { ta.scrollLeft = 0; ta.scrollTop = 0; onImportPaste(); }, 0);
+  impEl('btn-import-paste').onclick = onImportPaste;
+  const clear = impEl('btn-import-clear');
+  if (clear) clear.onclick = () => { ta.value = ''; importState = null; impEl('import-preview').innerHTML = ''; ta.focus(); };
 }
 function downloadImportTemplate() {
   const kind = impEl('import-kind').value;
@@ -2919,7 +2937,7 @@ function init() {
   document.getElementById('btn-yearend-export').onclick = exportYearEnd;
 
   document.getElementById('import-file').onchange = onImportFile;
-  document.getElementById('btn-import-paste').onclick = onImportPaste;
+  bindPasteBox();
   document.getElementById('import-kind').onchange = renderImportPreview;
   document.getElementById('import-sheet').onchange = renderImportPreview;
   document.getElementById('import-create-staff').onchange = renderImportPreview;

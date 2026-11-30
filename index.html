@@ -92,7 +92,7 @@
           <label class="checkbox-label inline"><input type="checkbox" id="staff-fy-only" checked> 対象年度に任用のある職員のみ</label>
           <input type="search" id="staff-search" placeholder="番号・氏名・かなで検索">
           <button class="btn-primary" id="btn-staff-add">職員を追加</button>
-          <button class="btn-secondary" id="btn-staff-import">職員名簿を取り込む</button>
+          <button class="btn-secondary" id="btn-staff-import">職員名簿を貼り付けて取込</button>
         </div>
       </div>
       <p class="hint">氏名を押すと経歴（いつから働いているか、年度ごとの所属・職名と変更点、人事評価、応募歴）を確認できます。</p>
@@ -327,12 +327,15 @@
         <label>シート<select id="import-sheet"></select></label>
         <label class="checkbox-label"><input type="checkbox" id="import-create-staff" checked> 台帳にない職員は自動で追加する（任用・評価の取込時。任用一覧は常に追加）</label>
       </form>
-      <details class="import-paste">
-        <summary>テキストを貼り付けて取り込む（人事システムの画面からコピーした内容など）</summary>
-        <p class="hint">人事システムの検索結果をコピーして貼り付けます。1行目の「select * from …」はそのままで構いません（見出し行を自動で探します）。列の区切りはタブ（またはカンマ）で判別します。</p>
-        <textarea id="import-text" rows="6" spellcheck="false" placeholder="番号&#9;区分cd&#9;区分名&#9;…&#9;氏名&#9;ﾌﾘｶﾞﾅ&#9;…"></textarea>
-        <div class="row-actions"><button type="button" class="btn-primary" id="btn-import-paste">貼り付けた内容を読み込む</button></div>
-      </details>
+      <div class="import-pastebox">
+        <label for="import-text"><strong>テキストを貼り付けて取り込む</strong>（人事システムの画面で全体を選んでコピー → ここをクリックして Ctrl＋V。貼り付けると自動で読み込みます）</label>
+        <textarea id="import-text" rows="4" spellcheck="false" placeholder="select * from meibo …&#10;番号&#9;区分cd&#9;区分名&#9;…&#9;氏名&#9;ﾌﾘｶﾞﾅ&#9;…"></textarea>
+        <div class="row-actions">
+          <button type="button" class="btn-secondary" id="btn-import-paste">読み込み直す</button>
+          <button type="button" class="btn-secondary" id="btn-import-clear">貼り付けを消す</button>
+          <span class="muted">1行目の「select * from …」はそのままで構いません。列の区切りはタブ（またはカンマ）で判別します。</span>
+        </div>
+      </div>
       <div class="row-actions">
         <button class="btn-secondary" id="btn-import-template">取込用のひな形をダウンロード</button>
       </div>

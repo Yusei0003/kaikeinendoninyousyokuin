@@ -631,6 +631,8 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
 .joukin-form { max-width: 760px; }
 
 /* テキストの貼り付け取込 */
-.import-paste { margin: 8px 0 12px; }
-.import-paste summary { cursor: pointer; font-weight: 600; }
-.import-paste textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, "BIZ UDGothic", monospace; font-size: 12px; white-space: pre; overflow-x: auto; tab-size: 8; }
+.import-pastebox { margin: 4px 0 14px; padding: 12px; border: 2px dashed var(--border); border-radius: 8px; background: #f8fafc; }
+.import-pastebox:focus-within { border-color: var(--primary, #2563eb); background: #fff; }
+.import-pastebox label { display: block; font-size: 13px; margin-bottom: 6px; color: var(--text); }
+.import-pastebox textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, "BIZ UDGothic", monospace; font-size: 12px; white-space: pre; overflow-x: auto; tab-size: 8; background: #fff; }
+.import-pastebox .row-actions { margin-top: 6px; }
