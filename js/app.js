@@ -105,12 +105,14 @@ function tableHtml(headers, rowsHtml, emptyText) {
  * モーダル・汎用フォーム
  * ------------------------------------------------------------ */
 function openModal(title, bodyHtml, { wide } = {}) {
+  importRoot = null;
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = bodyHtml;
   document.querySelector('#modal .modal-box').classList.toggle('wide', !!wide);
   document.getElementById('modal').classList.remove('hidden');
 }
 function closeModal() {
+  importRoot = null;
   document.getElementById('modal').classList.add('hidden');
   document.getElementById('modal-body').innerHTML = '';
 }
@@ -1170,6 +1172,16 @@ function hireApplicant(exam, app) {
  * Excel取込
  * ------------------------------------------------------------ */
 let importState = null;
+// 取込画面の置き場所：null＝「Excel取込」タブ、要素＝職員台帳・任用一覧から開いた取込画面（モーダル）
+let importRoot = null;
+function impEl(id) { return (importRoot || document.getElementById('panel-import')).querySelector(`#${id}`); }
+/** 判別した種類を選ぶ（その画面の選択肢にない種類なら変えない） */
+function setImportKind(k) {
+  const sel = impEl('import-kind');
+  if (sel.querySelector(`option[value="${k}"]`)) sel.value = k;
+  else if (importState) importState.otherKind = k;
+}
+const IMPORT_KIND_PLACE = { meibo: '職員台帳タブの「職員名簿を取り込む」', staff: '職員台帳タブの「職員名簿を取り込む」', ninyoIchiran: '任用一覧タブの「任用を取り込む」', jinjiNinyo: '任用一覧タブの「任用を取り込む」', appointments: '任用一覧タブの「任用を取り込む」' };
 
 function readWorkbook(file) {
   return new Promise((resolve, reject) => {
@@ -1203,7 +1215,7 @@ function textWorkbook(text) {
 }
 const isTextFile = (name) => /\.(txt|tsv|tab|dat)$/i.test(name || '');
 async function onImportFile() {
-  const file = document.getElementById('import-file').files[0];
+  const file = impEl('import-file').files[0];
   if (!file) return;
   try {
     if (isTextFile(file.name)) {
@@ -1214,42 +1226,47 @@ async function onImportFile() {
     }
   } catch (e) {
     importState = null;
-    document.getElementById('import-preview').innerHTML = `<p class="error-text">ファイルを読み込めませんでした：${escapeHtml(e.message)}</p>`;
+    impEl('import-preview').innerHTML = `<p class="error-text">ファイルを読み込めませんでした：${escapeHtml(e.message)}</p>`;
   }
 }
 /** 貼り付けたテキストを読み込む（人事システムの画面からコピーした内容など） */
 function onImportPaste() {
-  const text = document.getElementById('import-text').value;
+  const text = impEl('import-text').value;
   try {
     const { wb, delimiter } = textWorkbook(text);
-    document.getElementById('import-file').value = '';
+    impEl('import-file').value = '';
     loadImportWorkbook(wb, '貼り付けたテキスト', delimiter);
   } catch (e) {
     importState = null;
-    document.getElementById('import-preview').innerHTML = `<p class="error-text">テキストを読み込めませんでした：${escapeHtml(e.message)}</p>`;
+    impEl('import-preview').innerHTML = `<p class="error-text">テキストを読み込めませんでした：${escapeHtml(e.message)}</p>`;
   }
 }
 function loadImportWorkbook(wb, fileName, delimiter) {
   importState = { wb, fileName, nensuFy: null, textDelimiter: delimiter };
-  const sel = document.getElementById('import-sheet');
+  const sel = impEl('import-sheet');
   sel.innerHTML = wb.SheetNames.map((n) => `<option>${escapeHtml(n)}</option>`).join('');
   // 見出しから名簿・任用一覧を自動判別（データのあるシートを選ぶ）
   const withData = wb.SheetNames.find((n) => wb.Sheets[n]['!ref']);
   if (withData) sel.value = withData;
   const head = (sheetRows(wb.Sheets[sel.value]).slice(0, 10) || []).map((r) => (r || []).map((c) => String(c == null ? '' : c).normalize('NFKC').replace(/\s/g, '')));
   const has = (h) => head.some((r) => r.includes(h));
-  if (has('款項目コード') || has('款項目表示')) document.getElementById('import-kind').value = 'kamoku';
-  else if (has('氏名') && has('区分名') && has('採用日')) document.getElementById('import-kind').value = 'meibo';
-  else if (has('氏名') && has('開始日') && has('終了日')) document.getElementById('import-kind').value = 'jinjiNinyo';
-  else if (has('氏名') && head.some((r) => r.some((c) => c.includes('任用年数')))) document.getElementById('import-kind').value = 'nensu';
-  else if (has('氏名') && has('任用期間')) document.getElementById('import-kind').value = 'ninyoIchiran';
-  renderImportPreview();
+  if (has('款項目コード') || has('款項目表示')) setImportKind('kamoku');
+  else if (has('氏名') && has('区分名') && has('採用日')) setImportKind('meibo');
+  else if (has('氏名') && has('開始日') && has('終了日')) setImportKind('jinjiNinyo');
+  else if (has('氏名') && head.some((r) => r.some((c) => c.includes('任用年数')))) setImportKind('nensu');
+  else if (has('氏名') && has('任用期間')) setImportKind('ninyoIchiran');
+  if (importRoot) impEl('import-kind').onchange();
+  else renderImportPreview();
+  if (importState.otherKind) {
+    const label = document.querySelector(`#panel-import #import-kind option[value="${importState.otherKind}"]`);
+    impEl('import-preview').insertAdjacentHTML('afterbegin', `<p class="error-text">このファイルは「${escapeHtml(label ? label.textContent : importState.otherKind)}」のようです。${escapeHtml(IMPORT_KIND_PLACE[importState.otherKind] || '「Excel取込」タブ')}から取り込んでください。</p>`);
+  }
 }
 function renderImportPreview() {
-  const box = document.getElementById('import-preview');
+  const box = impEl('import-preview');
   if (!importState) { box.innerHTML = ''; return; }
-  const kind = document.getElementById('import-kind').value;
-  const ws = importState.wb.Sheets[document.getElementById('import-sheet').value];
+  const kind = impEl('import-kind').value;
+  const ws = importState.wb.Sheets[impEl('import-sheet').value];
   if (kind === 'ninyoIchiran') { renderIchiranPreview(box, ws); return; }
   if (kind === 'meibo') { renderMeiboPreview(box, ws); return; }
   if (kind === 'jinjiNinyo') { renderJinjiPreview(box, ws); return; }
@@ -1257,7 +1274,7 @@ function renderImportPreview() {
   if (kind === 'kamoku') {
     box.innerHTML = `<p class="hint">科目（会計・款項目）の一覧です。「科目管理」タブで、何年度の科目として取り込むかを選んで取り込みます。</p>
       <div class="row-actions"><button class="btn-primary" id="btn-import-kamoku">科目管理で取込内容を確認する</button></div>`;
-    document.getElementById('btn-import-kamoku').onclick = () => startKamokuImport(sheetRows(ws), importState.fileName);
+    impEl('btn-import-kamoku').onclick = () => startKamokuImport(sheetRows(ws), importState.fileName);
     return;
   }
   const res = C.rowsToRecords(sheetRows(ws), kind, DATA.settings);
@@ -1268,7 +1285,7 @@ function renderImportPreview() {
   const used = Object.keys(res.map);
   const header = sheetRows(ws)[res.headerRow] || [];
   const mapping = used.map((f) => `<li>${escapeHtml(schema.fields[f][0])} ← 「${escapeHtml(header[res.map[f]])}」列</li>`).join('');
-  const plan = planImport(kind, res.records, document.getElementById('import-create-staff').checked);
+  const plan = planImport(kind, res.records, impEl('import-create-staff').checked);
   const cols = used.filter((f) => f !== 'number' || kind === 'staff');
   box.innerHTML = `
     <h3>取込内容の確認</h3>
@@ -1282,7 +1299,7 @@ function renderImportPreview() {
       `<tr><td>${r._row}</td>${cols.map((f) => `<td>${escapeHtml(r[f])}</td>`).join('')}</tr>`))}
     ${res.records.length > 50 ? `<p class="muted">先頭50件を表示しています（全${res.records.length}件）。</p>` : ''}
     <div class="row-actions"><button class="btn-primary" id="btn-import-run">この内容で取り込む</button></div>`;
-  document.getElementById('btn-import-run').onclick = runImport;
+  impEl('btn-import-run').onclick = runImport;
 }
 /** 人事システムの職員名簿の取込確認 */
 function renderMeiboPreview(box, ws) {
@@ -1313,7 +1330,7 @@ function renderMeiboPreview(box, ws) {
       '取り込む職員がいません（C列の区分名が「会計年度任用職員」の行がありません）。')}
     ${res.records.length > 100 ? `<p class="muted">先頭100件を表示しています（全${res.records.length}件）。</p>` : ''}
     <div class="row-actions"><button class="btn-primary" id="btn-import-run"${res.records.length ? '' : ' disabled'}>この内容で取り込む</button></div>`;
-  document.getElementById('btn-import-run').onclick = runImport;
+  impEl('btn-import-run').onclick = runImport;
 }
 /** 人事システムの任用（在職期間）の取込確認 */
 function groupByPerson(records) {
@@ -1352,7 +1369,7 @@ function renderJinjiPreview(box, ws) {
         <td>${hit ? `<span class="badge">更新</span> ${escapeHtml(hit.name)}` : '<span class="badge ok">新規</span>'}</td></tr>`;
     }), '取り込む在職期間がありません。')}
     <div class="row-actions"><button class="btn-primary" id="btn-import-run"${res.records.length ? '' : ' disabled'}>この内容で取り込む</button></div>`;
-  document.getElementById('btn-import-run').onclick = runImport;
+  impEl('btn-import-run').onclick = runImport;
 }
 /** 年数確認データの取込確認 */
 function renderNensuPreview(box, ws) {
@@ -1388,8 +1405,8 @@ function renderNensuPreview(box, ws) {
         <td>${hit ? `<span class="badge">更新</span> ${escapeHtml(hit.name)}` : '<span class="badge ok">新規</span>'}</td></tr>`;
     }), '取り込む職員がいません。')}
     <div class="row-actions"><button class="btn-primary" id="btn-import-run"${res.records.length ? '' : ' disabled'}>${C.fyLabel(fy)}の年目として取り込む</button></div>`;
-  document.getElementById('nensu-fy').onchange = (e) => { importState.nensuFy = Number(e.target.value); renderImportPreview(); };
-  document.getElementById('btn-import-run').onclick = runImport;
+  impEl('nensu-fy').onchange = (e) => { importState.nensuFy = Number(e.target.value); renderImportPreview(); };
+  impEl('btn-import-run').onclick = runImport;
 }
 /** 名簿の採用日を含む任用が未登録の職員（新規採用者の任用登録漏れ） */
 function hiresWithoutAppointment(staffIds) {
@@ -1434,7 +1451,7 @@ function renderIchiranPreview(box, ws) {
         <td class="num">${escapeHtml(r.baseAmount)}</td><td class="num">${escapeHtml(r.payAmount)}</td><td>${escapeHtml(r.bonus)}</td><td>${escapeHtml(r.socialIns)}</td><td>${escapeHtml(r.empIns)}</td></tr>`))}
     ${res.records.length > 100 ? `<p class="muted">先頭100件を表示しています（全${res.records.length}件）。</p>` : ''}
     <div class="row-actions"><button class="btn-primary" id="btn-import-run">この内容で取り込む</button></div>`;
-  document.getElementById('btn-import-run').onclick = runImport;
+  impEl('btn-import-run').onclick = runImport;
 }
 /**
  * 取込の見込み（dryRun）と実行を同じ処理で行う。
@@ -1566,10 +1583,10 @@ function planImport(kind, records, createStaff, apply = false) {
 function runImport() {
   if (!importState || !importState.result) return;
   const { kind, result } = importState;
-  const res = planImport(kind, result.records, kind === 'ninyoIchiran' || document.getElementById('import-create-staff').checked, true);
+  const res = planImport(kind, result.records, kind === 'ninyoIchiran' || impEl('import-create-staff').checked, true);
   saveData();
   initFiscalYearPicker();
-  const box = document.getElementById('import-preview');
+  const box = impEl('import-preview');
   box.innerHTML = `<p class="success-text">取込が完了しました：新規 ${res.add}件／更新 ${res.update}件／スキップ ${res.skip.length + result.skipped.length}件${res.newStaff ? `／職員を自動追加 ${res.newStaff}人` : ''}</p>`;
   if (kind === 'jinjiNinyo') {
     const fy = currentFy();
@@ -1595,7 +1612,7 @@ function runImport() {
       bindHireButtons(box);
     }
   }
-  document.getElementById('import-file').value = '';
+  impEl('import-file').value = '';
   importState = null;
   renderAll();
 }
@@ -1620,8 +1637,67 @@ async function importApplicants(exam, file, input) {
     input.value = '';
   }
 }
+/**
+ * 職員台帳・任用一覧から開く取込画面（「Excel取込」タブと同じ処理。選べる種類だけを絞る）
+ * kinds: [[種類, 表示名, 説明]]
+ */
+const INLINE_IMPORTS = {
+  staff: {
+    title: '職員台帳に取り込む',
+    kinds: [
+      ['meibo', '職員名簿（人事システムの出力）', '採用があったとき・初めて使うとき。区分名が「会計年度任用職員」の行だけを職員台帳に取り込みます（番号・氏名・ﾌﾘｶﾞﾅ・性別・生年月日・採用日・所属・職名・住所・連絡先など）。'],
+      ['staff', '職員台帳（汎用のExcel）', '職員番号・氏名・ふりがな・性別・生年月日などの列があるExcel。'],
+    ],
+  },
+  appoint: {
+    title: '任用を取り込む',
+    kinds: [
+      ['ninyoIchiran', '任用一覧（総務課の様式）', '年度ごとの任用一覧。台帳にない職員は自動で追加します。古い年度から順に取り込んでください。'],
+      ['jinjiNinyo', '任用（人事システム：ﾆ 任用の検索結果）', '職員ごとの在職期間（区分・開始日・終了日・退職事由）。任期の継続（途切れ）と勤続の確認に使います。任用一覧の任用は変更しません。'],
+      ['appointments', '任用（汎用のExcel）', '職員番号・氏名・所属・職名・区分・任期・報酬などの列があるExcel。'],
+    ],
+  },
+};
+function openInlineImport(where) {
+  const def = INLINE_IMPORTS[where];
+  openModal(def.title, `
+    <form class="grid-form" onsubmit="return false">
+      <label>取り込む内容
+        <select id="import-kind">${def.kinds.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select>
+      </label>
+      <label>ファイル（Excel・CSV・テキスト）<input type="file" id="import-file" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
+      <label>シート<select id="import-sheet"></select></label>
+      <label class="checkbox-label"><input type="checkbox" id="import-create-staff" checked> 台帳にない職員は自動で追加する</label>
+    </form>
+    <p class="hint" id="import-kind-hint"></p>
+    <details class="import-paste">
+      <summary>テキストを貼り付けて取り込む（人事システムの画面からコピーした内容など）</summary>
+      <p class="hint">1行目の「select * from …」はそのままで構いません（見出し行を自動で探します）。列の区切りはタブ（またはカンマ）で判別します。</p>
+      <textarea id="import-text" rows="5" spellcheck="false"></textarea>
+      <div class="row-actions"><button type="button" class="btn-primary" id="btn-import-paste">貼り付けた内容を読み込む</button></div>
+    </details>
+    <div class="row-actions">
+      <button type="button" class="btn-secondary" id="btn-import-template">取込用のひな形をダウンロード</button>
+      <span class="muted">ほかの種類（年数確認データ・科目など）は「Excel取込」タブから取り込めます。</span>
+    </div>
+    <div id="import-preview"></div>`, { wide: true });
+  importRoot = document.getElementById('modal-body');
+  importState = null;
+  const showHint = () => {
+    const k = impEl('import-kind').value;
+    impEl('import-kind-hint').textContent = (def.kinds.find((x) => x[0] === k) || [])[2] || '';
+    impEl('import-create-staff').closest('label').style.display = ['staff', 'appointments'].includes(k) ? '' : 'none';
+  };
+  showHint();
+  impEl('import-file').onchange = onImportFile;
+  impEl('btn-import-paste').onclick = onImportPaste;
+  impEl('import-kind').onchange = () => { showHint(); renderImportPreview(); };
+  impEl('import-sheet').onchange = renderImportPreview;
+  impEl('import-create-staff').onchange = renderImportPreview;
+  impEl('btn-import-template').onclick = downloadImportTemplate;
+}
 function downloadImportTemplate() {
-  const kind = document.getElementById('import-kind').value;
+  const kind = impEl('import-kind').value;
   if (kind === 'jinjiNinyo') {
     writeWorkbook('取込ひな形_任用（人事システム）.xlsx', [{ name: 'Sheet1', rows: [['職員番号', '氏名', '区分', '開始日', '終了日', '退職事由', '備考'],
       ['10001', '高田　花子', 'パート(月額)', '2024/04/01', '', '未入力', '']] }]);
@@ -2789,9 +2865,11 @@ function init() {
   });
   document.getElementById('staff-fy-only').onchange = renderStaff;
   document.getElementById('btn-staff-add').onclick = () => openStaffForm(null);
+  document.getElementById('btn-staff-import').onclick = () => openInlineImport('staff');
   document.getElementById('staff-search').oninput = renderStaff;
 
   document.getElementById('btn-appoint-add').onclick = () => openAppointForm(null);
+  document.getElementById('btn-appoint-import').onclick = () => openInlineImport('appoint');
   ['appoint-search', 'appoint-status-filter', 'appoint-issue-only'].forEach((id) => {
     document.getElementById(id).addEventListener('input', renderAppointments);
     document.getElementById(id).addEventListener('change', renderAppointments);
