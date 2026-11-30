@@ -5,12 +5,19 @@
 
 ## 起動方法
 
-**[`会計年度任用職員管理.html`](会計年度任用職員管理.html) の1ファイルだけ**をダウンロードして、ブラウザ（Edge／Chrome）で開くだけです（ダブルクリックでOK）。インストールやネット接続は不要で、ほかのフォルダ（`js/`・`vendor/`・`docs/` など）は要りません。
+いちばん上のフォルダにある **[`会計年度任用職員管理.html`](会計年度任用職員管理.html)** をブラウザ（Edge／Chrome）で開くだけです（ダブルクリックでOK）。インストールやネット接続は不要です。
 
-- ダウンロードのしかた：GitHub でこのファイルを開き、右上の「Download raw file」（↓のボタン）を押します。
+```
+会計年度任用職員管理.html  ← これを開く（このファイルだけで動きます）
+README.md                  この説明
+開発用/                    修正・テスト用のファイル（使うときは開かなくてOK）
+```
+
+- ZIPでダウンロードした場合は、展開したフォルダの `会計年度任用職員管理.html` を開きます。`開発用` フォルダは消しても動きます。
+- 1ファイルだけ欲しいときは、GitHub でこのファイルを開き、右上の「Download raw file」（↓のボタン）を押します。
 - 新しい版にするときは、同じようにダウンロードして古いファイルと置き換えます。**データはブラウザに保存されているので、ファイルを置き換えても消えません**（念のため、置き換える前にバックアップを保存してください）。
 - 共有フォルダに置いて使うこともできます。ただしデータは端末ごとのブラウザに保存されるため、別の端末で開くと空の状態です（引き継ぐときはバックアップから復元）。
-- `index.html` はこのファイルの元になる開発用のファイルです（`js/`・`vendor/` と一緒に置けば同じように動きます）。
+- `開発用/index.html` はこのファイルの元になる開発用のファイルです。
 
 ## できること（タブの順）
 
@@ -74,33 +81,33 @@
 
 架空のサンプルデータ（R5〜R8年度）で撮影したものです。
 
-- [職員台帳](docs/screenshots/01_職員台帳.png)
-- [任用一覧（初期画面）](docs/screenshots/02_任用一覧（初期画面）.png)
-- [年目・任用意向](docs/screenshots/03_年目・任用意向.png)
-- [公募職種](docs/screenshots/04_公募職種.png)
-- [再度の任用](docs/screenshots/05_再度の任用.png)
-- [退職・残留](docs/screenshots/06_退職・残留.png)
-- [退職の登録と手続き](docs/screenshots/07_退職の登録と手続き.png)
-- [経歴（氏名を押す）](docs/screenshots/08_経歴（氏名を押す）.png)
-- [任用の入力と判定](docs/screenshots/09_任用の入力と判定.png)
-- [人事評価](docs/screenshots/10_人事評価.png)
-- [採用試験](docs/screenshots/11_採用試験.png)
-- [状況・手続き](docs/screenshots/12_状況・手続き.png)
-- [Excel取込](docs/screenshots/13_Excel取込.png)
-- [根拠法令](docs/screenshots/14_根拠法令.png)
-- [設定とバックアップ](docs/screenshots/15_設定とバックアップ.png)
-- [職員名簿の取込](docs/screenshots/16_職員名簿の取込.png)
-- [職員名簿の取込後（任用未登録の新規採用者）](docs/screenshots/17_職員名簿の取込後（任用未登録の新規採用者）.png)
-- [取り込めるファイルと必要な列](docs/screenshots/18_取り込めるファイルと必要な列.png)
-- [年度替わり事務（全体）](docs/screenshots/19_年度替わり事務（全体）.png)
-- [年度替わり事務（通知を開く）](docs/screenshots/20_年度替わり事務（通知を開く）.png)
-- [年度替わり事務（4月の資格取得・喪失）](docs/screenshots/22_年度替わり事務（4月の資格取得・喪失）.png)
-- [科目管理（取込の確認）](docs/screenshots/23_科目管理（取込の確認）.png)
-- [科目管理](docs/screenshots/24_科目管理.png)
-- [任用一覧の科目欄](docs/screenshots/25_任用一覧の科目欄.png)
-- [切替手続きの知らせ](docs/screenshots/27_切替手続きの知らせ.png)
-- [月ごとの勤務日数の判定](docs/screenshots/28_月ごとの勤務日数の判定.png)
-- [経歴の常勤的非常勤の判定](docs/screenshots/29_経歴の常勤的非常勤の判定.png)
+- [職員台帳](開発用/docs/screenshots/01_職員台帳.png)
+- [任用一覧（初期画面）](開発用/docs/screenshots/02_任用一覧（初期画面）.png)
+- [年目・任用意向](開発用/docs/screenshots/03_年目・任用意向.png)
+- [公募職種](開発用/docs/screenshots/04_公募職種.png)
+- [再度の任用](開発用/docs/screenshots/05_再度の任用.png)
+- [退職・残留](開発用/docs/screenshots/06_退職・残留.png)
+- [退職の登録と手続き](開発用/docs/screenshots/07_退職の登録と手続き.png)
+- [経歴（氏名を押す）](開発用/docs/screenshots/08_経歴（氏名を押す）.png)
+- [任用の入力と判定](開発用/docs/screenshots/09_任用の入力と判定.png)
+- [人事評価](開発用/docs/screenshots/10_人事評価.png)
+- [採用試験](開発用/docs/screenshots/11_採用試験.png)
+- [状況・手続き](開発用/docs/screenshots/12_状況・手続き.png)
+- [Excel取込](開発用/docs/screenshots/13_Excel取込.png)
+- [根拠法令](開発用/docs/screenshots/14_根拠法令.png)
+- [設定とバックアップ](開発用/docs/screenshots/15_設定とバックアップ.png)
+- [職員名簿の取込](開発用/docs/screenshots/16_職員名簿の取込.png)
+- [職員名簿の取込後（任用未登録の新規採用者）](開発用/docs/screenshots/17_職員名簿の取込後（任用未登録の新規採用者）.png)
+- [取り込めるファイルと必要な列](開発用/docs/screenshots/18_取り込めるファイルと必要な列.png)
+- [年度替わり事務（全体）](開発用/docs/screenshots/19_年度替わり事務（全体）.png)
+- [年度替わり事務（通知を開く）](開発用/docs/screenshots/20_年度替わり事務（通知を開く）.png)
+- [年度替わり事務（4月の資格取得・喪失）](開発用/docs/screenshots/22_年度替わり事務（4月の資格取得・喪失）.png)
+- [科目管理（取込の確認）](開発用/docs/screenshots/23_科目管理（取込の確認）.png)
+- [科目管理](開発用/docs/screenshots/24_科目管理.png)
+- [任用一覧の科目欄](開発用/docs/screenshots/25_任用一覧の科目欄.png)
+- [切替手続きの知らせ](開発用/docs/screenshots/27_切替手続きの知らせ.png)
+- [月ごとの勤務日数の判定](開発用/docs/screenshots/28_月ごとの勤務日数の判定.png)
+- [経歴の常勤的非常勤の判定](開発用/docs/screenshots/29_経歴の常勤的非常勤の判定.png)
 
 ### 年度ごとの管理
 - 画面上部の年度ボタン（R5年度・R6年度…、人数つき）で対象年度を切り替えます。任用管理・人事評価・職員台帳・書出しはすべて選んだ年度が対象です。
@@ -192,18 +199,19 @@
 ## 開発者向け
 
 ```
-会計年度任用職員管理.html  配布用の1ファイル版（tools/build.js で作成。直接編集しない）
-index.html    画面（開発用。js/・vendor/・style.css を読み込む）
-js/core.js    判定・計算ロジック（画面から独立。Node.jsでテスト可能）
-js/app.js     画面処理
-style.css     スタイル
-vendor/       同梱ライブラリ（SheetJS）
-tools/build.js 1ファイル版を作るスクリプト
-tests/        core.js の単体テスト、1ファイル版が最新かの確認
-docs/         画面イメージ（README用）
+会計年度任用職員管理.html  配布用の1ファイル版（開発用/tools/build.js で作成。直接編集しない）
+開発用/
+  index.html      画面（js/・vendor/・style.css を読み込む）
+  js/core.js      判定・計算ロジック（画面から独立。Node.jsでテスト可能）
+  js/app.js       画面処理
+  style.css       スタイル
+  vendor/         同梱ライブラリ（SheetJS）
+  tools/build.js  1ファイル版を作るスクリプト
+  tests/          core.js の単体テスト、1ファイル版が最新かの確認
+  docs/           画面イメージ（README用）
 ```
 
-元のファイルを直したら `node tools/build.js` で1ファイル版を作り直してください。
-テスト：`node --test tests/*.test.js`（1ファイル版が古いと失敗します）
+元のファイルを直したら `node 開発用/tools/build.js` で1ファイル版を作り直してください。
+テスト：`node --test 開発用/tests/*.test.js`（1ファイル版が古いと失敗します）
 
-同梱ライブラリ：[SheetJS](https://sheetjs.com/)（`vendor/xlsx.core.min.js`、Apache License 2.0、`vendor/xlsx-LICENSE`）
+同梱ライブラリ：[SheetJS](https://sheetjs.com/)（`開発用/vendor/xlsx.core.min.js`、Apache License 2.0、`開発用/vendor/xlsx-LICENSE`）
