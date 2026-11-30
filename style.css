@@ -629,3 +629,8 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
 
 .level-union { background: #b45309; }
 .joukin-form { max-width: 760px; }
+
+/* テキストの貼り付け取込 */
+.import-paste { margin: 8px 0 12px; }
+.import-paste summary { cursor: pointer; font-weight: 600; }
+.import-paste textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, "BIZ UDGothic", monospace; font-size: 12px; white-space: pre; overflow-x: auto; tab-size: 8; }

@@ -849,3 +849,36 @@ test('常勤的非常勤：月途中の採用と、要件を満たさなかっ�
   sw = C.fullTimeSwitchDates(d, d.appointments[0], d.settings);
   assert.deepStrictEqual([sw.restartAfter, sw.countFrom, sw.taishu, sw.kyosai], ['2026-06', '2026-07', '2027-01-01', '2027-07-01']);
 });
+
+test('職員名簿のテキスト（タブ区切り）を取り込める', () => {
+  const head = ['番号', '区分cd', '区分名', '区分補足', '身分', '職種', '氏名', 'ﾌﾘｶﾞﾅ', '性別', '生年月日', '採用日', '退職日', '所属CD', '所属ST', '所属名', 'ランク', '職名', '兼職', '係CD', '係名', '年度年齢', '在職', '内線等', 'PASS', '財務', '労務', '級', '号', '経歴', '社保', '雇保', 'Mail', '郵便番号', '住所', '住所方書', '電話', '携帯', '緊急時氏名', '緊急時続柄', '緊急時電話', '新規'];
+  const row = (v) => head.map((h) => (v[h] == null ? '' : v[h])).join('\t');
+  const text = [
+    'select * from meibo WHERE (temp_mode=1) order by temp_jyunadmin:2',
+    head.join('\t'),
+    row({ 番号: '9001', 区分cd: '0', 区分名: '正職員', 氏名: '試験　一郎', 生年月日: 'H2-01-01', 採用日: 'R2-04-01' }),
+    row({ 番号: '0912', 区分cd: '5', 区分名: '会計年度任用職員', 職種: '事務補助', 氏名: '架空　花子', ﾌﾘｶﾞﾅ: 'ｶｸｳ ﾊﾅｺ', 性別: '0', 生年月日: 'H12-03-17', 採用日: 'R5-04-01', 所属CD: '1100', 所属名: '総務部総務課', 職名: '事務補助員', 係名: '職員係', 在職: '1', PASS: '9999', 郵便番号: '000-0000', 住所: '架空市本町1番地', 住所方書: 'テスト荘　101号室', 携帯: '090‐0000‐0000', 新規: '変・ 長３・ 角２' }),
+    '',
+  ].join('\r\n');
+  const t = C.parseDelimitedText(text);
+  assert.strictEqual(t.delimiter, 'tab');
+  assert.strictEqual(t.rows[2].length, head.length);
+  const res = C.parseMeibo(t.rows);
+  assert.strictEqual(res.headerRow, 1);
+  assert.strictEqual(res.excludedCount, 1);
+  assert.strictEqual(res.records.length, 1);
+  const r = res.records[0];
+  assert.deepStrictEqual([r.number, r.name, r.kana, r.gender, r.birth, r.hireDate, r.retireDate, r.dept, r.title, r.section, r.inService, r.address],
+    ['0912', '架空　花子', 'ｶｸｳ ﾊﾅｺ', 'F', '2000-03-17', '2023-04-01', '', '総務部総務課', '事務補助員', '職員係', '在職', '架空市本町1番地　テスト荘　101号室']);
+  assert.ok(!('pass' in r));
+});
+
+test('テキストの区切り・文字コード', () => {
+  // CSV（"…" で囲んだ値）
+  assert.deepStrictEqual(C.parseDelimitedText('番号,氏名\n1,"架空, ""太郎"""').rows, [['番号', '氏名'], ['1', '架空, "太郎"']]);
+  // 区切りがない（空白区切り）は読めない
+  assert.ok(C.parseDelimitedText('番号 氏名\n1 架空').error);
+  // Shift_JIS の「氏名」、UTF-8（BOM付き）
+  assert.strictEqual(C.decodeText(new Uint8Array([0x8e, 0x81, 0x96, 0xbc])), '氏名');
+  assert.strictEqual(C.decodeText(new Uint8Array([0xef, 0xbb, 0xbf, ...Buffer.from('氏名')])), '氏名');
+});

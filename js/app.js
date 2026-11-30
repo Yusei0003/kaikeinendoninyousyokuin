@@ -1186,28 +1186,64 @@ function readWorkbook(file) {
 function sheetRows(ws) {
   return XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
 }
+function readBytes(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => resolve(new Uint8Array(e.target.result));
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+/** テキスト（タブ区切り・CSV）をシート1枚のブックにする。値は書かれた文字のまま（日付や先頭の0を変えない） */
+function textWorkbook(text) {
+  const res = C.parseDelimitedText(text);
+  if (res.error) throw new Error(res.error);
+  const ws = XLSX.utils.aoa_to_sheet(res.rows.map((r) => r.map((c) => (c === '' ? null : c))));
+  return { wb: { SheetNames: ['テキスト'], Sheets: { テキスト: ws } }, delimiter: res.delimiter };
+}
+const isTextFile = (name) => /\.(txt|tsv|tab|dat)$/i.test(name || '');
 async function onImportFile() {
   const file = document.getElementById('import-file').files[0];
   if (!file) return;
   try {
-    const wb = await readWorkbook(file);
-    importState = { wb, fileName: file.name, nensuFy: null };
-    const sel = document.getElementById('import-sheet');
-    sel.innerHTML = wb.SheetNames.map((n) => `<option>${escapeHtml(n)}</option>`).join('');
-    // 見出しから名簿・任用一覧を自動判別（データのあるシートを選ぶ）
-    const withData = wb.SheetNames.find((n) => wb.Sheets[n]['!ref']);
-    if (withData) sel.value = withData;
-    const head = (sheetRows(wb.Sheets[sel.value]).slice(0, 10) || []).map((r) => (r || []).map((c) => String(c == null ? '' : c).normalize('NFKC').replace(/\s/g, '')));
-    const has = (h) => head.some((r) => r.includes(h));
-    if (has('款項目コード') || has('款項目表示')) document.getElementById('import-kind').value = 'kamoku';
-    else if (has('氏名') && has('区分名') && has('採用日')) document.getElementById('import-kind').value = 'meibo';
-    else if (has('氏名') && has('開始日') && has('終了日')) document.getElementById('import-kind').value = 'jinjiNinyo';
-    else if (has('氏名') && head.some((r) => r.some((c) => c.includes('任用年数')))) document.getElementById('import-kind').value = 'nensu';
-    else if (has('氏名') && has('任用期間')) document.getElementById('import-kind').value = 'ninyoIchiran';
-    renderImportPreview();
+    if (isTextFile(file.name)) {
+      const { wb, delimiter } = textWorkbook(C.decodeText(await readBytes(file)));
+      loadImportWorkbook(wb, file.name, delimiter);
+    } else {
+      loadImportWorkbook(await readWorkbook(file), file.name, '');
+    }
   } catch (e) {
+    importState = null;
     document.getElementById('import-preview').innerHTML = `<p class="error-text">ファイルを読み込めませんでした：${escapeHtml(e.message)}</p>`;
   }
+}
+/** 貼り付けたテキストを読み込む（人事システムの画面からコピーした内容など） */
+function onImportPaste() {
+  const text = document.getElementById('import-text').value;
+  try {
+    const { wb, delimiter } = textWorkbook(text);
+    document.getElementById('import-file').value = '';
+    loadImportWorkbook(wb, '貼り付けたテキスト', delimiter);
+  } catch (e) {
+    importState = null;
+    document.getElementById('import-preview').innerHTML = `<p class="error-text">テキストを読み込めませんでした：${escapeHtml(e.message)}</p>`;
+  }
+}
+function loadImportWorkbook(wb, fileName, delimiter) {
+  importState = { wb, fileName, nensuFy: null, textDelimiter: delimiter };
+  const sel = document.getElementById('import-sheet');
+  sel.innerHTML = wb.SheetNames.map((n) => `<option>${escapeHtml(n)}</option>`).join('');
+  // 見出しから名簿・任用一覧を自動判別（データのあるシートを選ぶ）
+  const withData = wb.SheetNames.find((n) => wb.Sheets[n]['!ref']);
+  if (withData) sel.value = withData;
+  const head = (sheetRows(wb.Sheets[sel.value]).slice(0, 10) || []).map((r) => (r || []).map((c) => String(c == null ? '' : c).normalize('NFKC').replace(/\s/g, '')));
+  const has = (h) => head.some((r) => r.includes(h));
+  if (has('款項目コード') || has('款項目表示')) document.getElementById('import-kind').value = 'kamoku';
+  else if (has('氏名') && has('区分名') && has('採用日')) document.getElementById('import-kind').value = 'meibo';
+  else if (has('氏名') && has('開始日') && has('終了日')) document.getElementById('import-kind').value = 'jinjiNinyo';
+  else if (has('氏名') && head.some((r) => r.some((c) => c.includes('任用年数')))) document.getElementById('import-kind').value = 'nensu';
+  else if (has('氏名') && has('任用期間')) document.getElementById('import-kind').value = 'ninyoIchiran';
+  renderImportPreview();
 }
 function renderImportPreview() {
   const box = document.getElementById('import-preview');
@@ -1258,6 +1294,7 @@ function renderMeiboPreview(box, ws) {
   const g = (v) => GENDER_LABEL[v || ''] || '';
   box.innerHTML = `
     <h3>取込内容の確認（人事システムの職員名簿）</h3>
+    ${importState.textDelimiter ? `<p class="muted">テキスト（${importState.textDelimiter === 'tab' ? 'タブ' : 'カンマ'}区切り）から読み込みました：${escapeHtml(importState.fileName)}</p>` : ''}
     <div class="import-summary">
       <div><strong>見出し行：</strong>${res.headerRow + 1}行目／<strong>取込対象：</strong>${res.records.length}人（職員台帳に新規 ${plan.add}人・更新 ${plan.update}人）</div>
       <div><strong>読み込む項目：</strong>番号・氏名・ﾌﾘｶﾞﾅ・性別（1＝男性、0/2＝女性）・生年月日・採用日・退職日・区分名・職種・所属・職名・係・級・号・在職・郵便番号・住所・電話・携帯・Mail・緊急時連絡先</div>
@@ -2804,6 +2841,7 @@ function init() {
   document.getElementById('btn-yearend-export').onclick = exportYearEnd;
 
   document.getElementById('import-file').onchange = onImportFile;
+  document.getElementById('btn-import-paste').onclick = onImportPaste;
   document.getElementById('import-kind').onchange = renderImportPreview;
   document.getElementById('import-sheet').onchange = renderImportPreview;
   document.getElementById('import-create-staff').onchange = renderImportPreview;

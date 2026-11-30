@@ -1365,6 +1365,57 @@
     const n = Number(String(v).replace(/[,，円\s]/g, ''));
     return isNaN(n) ? '' : n;
   }
+  /* ------------------------------------------------------------
+   * テキスト（人事システムの検索結果をテキストで保存・コピーしたもの）
+   * タブ区切り（人事システムの出力）を基本に、カンマ区切り（CSV）にも対応する。
+   * Excelで読むと「H12-03-17」のような和暦や、先頭の0が変わることがあるが、
+   * テキストは書かれたとおりの文字で読む。
+   * ------------------------------------------------------------ */
+  /** バイト列を文字列にする（UTF-8で読めなければShift_JIS） */
+  function decodeText(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let text;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(u8);
+    } catch (e) {
+      text = new TextDecoder('shift_jis').decode(u8);
+    }
+    return text.replace(/^\uFEFF/, '');
+  }
+  /** CSVの1行を列に分ける（"…" で囲まれた値・"" のエスケープに対応） */
+  function splitCsvLine(line) {
+    const out = [];
+    let cur = '';
+    let q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q) {
+        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch;
+      } else if (ch === '"' && cur === '') q = true;
+      else if (ch === ',') { out.push(cur); cur = ''; } else cur += ch;
+    }
+    out.push(cur);
+    return out;
+  }
+  /**
+   * テキストを行・列の配列にする。
+   * 区切り：タブがあればタブ、なければカンマ。どちらもなければ error を返す
+   * （空欄の列があると、空白区切りでは列の位置がずれて正しく読めないため）。
+   */
+  function parseDelimitedText(text) {
+    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+    if (!lines.length) return { rows: [], delimiter: '', error: 'テキストが空です。' };
+    let delimiter = '';
+    if (lines.some((l) => l.includes('\t'))) delimiter = 'tab';
+    else if (lines.some((l) => l.includes(','))) delimiter = 'comma';
+    if (!delimiter) {
+      return { rows: [], delimiter: '', error: '列の区切り（タブまたはカンマ）が見つかりません。人事システムからタブ区切りのテキストで保存したファイルか、画面からコピーした内容をそのまま貼り付けてください（空白区切りは、空欄の列があると列がずれるため読み込めません）。' };
+    }
+    const rows = lines.map((l) => (delimiter === 'tab' ? l.split('\t') : splitCsvLine(l)).map((c) => c.trim()));
+    return { rows, delimiter, error: '' };
+  }
+
   function cellText(v) {
     if (v == null) return '';
     if (v instanceof Date) return toISO(v);
@@ -2175,6 +2226,7 @@
     applicantTotal, rankApplicants,
     KAMOKU_FIELDS, normBudget, deptShort, kamokuKey, parseKamoku, kamokuOfFy, importKamoku, copyKamoku, kamokuOfAppointment, appointmentsOfKamoku, kamokuApplies,
     YEAR_END_NOTICES, YEAR_END_SRC, insuranceNa, isClosedDay, toBusinessDay, yearEndNoticeDates, yearEndStepDate, ensureYearEnd, yearEndTargets, yearEndView, yearEndState,
+    decodeText, splitCsvLine, parseDelimitedText,
     normalizeHeader, detectColumns, excelValueToISO, parseFiscalYear, parseGender, rowsToRecords, findStaff,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
