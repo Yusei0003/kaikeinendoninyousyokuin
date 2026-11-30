@@ -882,3 +882,38 @@ test('テキストの区切り・文字コード', () => {
   assert.strictEqual(C.decodeText(new Uint8Array([0x8e, 0x81, 0x96, 0xbc])), '氏名');
   assert.strictEqual(C.decodeText(new Uint8Array([0xef, 0xbb, 0xbf, ...Buffer.from('氏名')])), '氏名');
 });
+
+test('前回の任用の引き継ぎ（年目・採用方法・引き継がない項目）', () => {
+  const d = baseData();
+  const prev = appt({ id: 'p1', start: '2025-04-01', end: '2026-03-31', fiscalYear: 2025, payType: 'monthly', weeklyHours: 30, baseAmount: 200000, payAmount: 154838,
+    recruitMethod: 'public', yearInService: 1, workplace: '本庁舎', ukagai: true, socialIns: '共済(短期)', note: 'メモ', leaveGrant: 'none' });
+  d.appointments.push(prev);
+  const c = C.carryOverAppointment(d, 's1', { start: '2026-04-01' }, d.settings);
+  assert.strictEqual(c.base.id, 'p1');
+  assert.deepStrictEqual([c.draft.dept, c.draft.title, c.draft.workplace, c.draft.weeklyHours, c.draft.payAmount, c.draft.end], ['市民課', '事務補助', '本庁舎', 30, 154838, '2027-03-31']);
+  assert.deepStrictEqual([c.draft.recruitMethod, c.draft.yearInService, c.continuous], ['reappoint', 2, true]);
+  // 伺い・保険・備考・任期が短いための「付与しない」は引き継がない
+  assert.ok(!('ukagai' in c.draft) && !('socialIns' in c.draft) && !('note' in c.draft) && !('leaveGrant' in c.draft));
+  // 公募を選ぶと1年目
+  assert.strictEqual(C.carryOverAppointment(d, 's1', { start: '2026-04-01', recruitMethod: 'public' }, d.settings).draft.yearInService, 1);
+  // 3年目の次は上限を超えるため公募（1年目）
+  d.appointments[0].yearInService = 3;
+  const c3 = C.carryOverAppointment(d, 's1', { start: '2026-04-01' }, d.settings);
+  assert.deepStrictEqual([c3.overLimit, c3.draft.recruitMethod, c3.draft.yearInService], [true, 'public', 1]);
+  // 前回の任用がない職員は null（新規採用）
+  assert.strictEqual(C.carryOverAppointment(d, 's9', { start: '2026-04-01' }, d.settings), null);
+});
+
+test('判定値の自動入力と、パートからフルになったときの切替日', () => {
+  const d = baseData();
+  d.appointments.push(appt({ id: 'p1', start: '2025-04-01', end: '2026-03-31', fiscalYear: 2025, payType: 'monthly', weeklyHours: 30, recruitMethod: 'public', yearInService: 1 }));
+  const full = appt({ id: 'f1', type: 'full', payType: 'monthly', weeklyHours: 38.75, baseAmount: 200000, recruitMethod: 'reappoint', yearInService: 2 });
+  const v = C.appointmentAutoValues(d, full, d.settings);
+  // 直前がパートなので、フルタイムの継続はR8.4.1から（年目から推定しない）→ 退手 R8.10.1、共済 R9.4.1
+  assert.deepStrictEqual([v.payAmount, v.payDay, v.socialIns, v.empIns, v.taishuSwitch, v.kyosaiSwitch], [200000, '毎月21日', '共済(短期)', '雇用保険', '10/1', '4/1']);
+  const sw = C.fullTimeSwitchDates({ ...d, appointments: d.appointments.concat([full]) }, full, d.settings);
+  assert.deepStrictEqual([sw.serviceStart, sw.estimated, sw.taishu, sw.kyosai], ['2026-04-01', false, '2026-10-01', '2027-04-01']);
+  // 入力済みの値は変えない
+  const r = C.fillAutoValues(d, { ...full, payDay: '翌月21日' }, d.settings);
+  assert.deepStrictEqual([r.payDay, r.socialIns], ['翌月21日', '共済(短期)']);
+});

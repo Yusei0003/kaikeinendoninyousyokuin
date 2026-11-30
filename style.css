@@ -636,3 +636,49 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
 .import-pastebox label { display: block; font-size: 13px; margin-bottom: 6px; color: var(--text); }
 .import-pastebox textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, "BIZ UDGothic", monospace; font-size: 12px; white-space: pre; overflow-x: auto; tab-size: 8; background: #fff; }
 .import-pastebox .row-actions { margin-top: 6px; }
+
+/* ---------- 任用の入力フォーム（区切り・検索・自動入力） ---------- */
+.form-sec { grid-column: 1 / -1; }
+.form-sec .form-heading { margin: 4px 0 8px; display: flex; gap: 10px; align-items: baseline; }
+.form-sec-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 16px; }
+.form-sec-body > label, .form-sec-body > .combo-field { min-width: 0; }
+.form-sec-fold { border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; background: #fafbfc; }
+.form-sec-fold[open] { padding-bottom: 12px; background: #fff; }
+.form-sec-fold > summary { cursor: pointer; padding: 10px 0; font-size: 13px; color: var(--primary); font-weight: 600; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; list-style: none; }
+.form-sec-fold > summary::-webkit-details-marker { display: none; }
+.form-sec-fold > summary::before { content: '▶'; font-size: 10px; transition: transform .15s; }
+.form-sec-fold[open] > summary::before { transform: rotate(90deg); }
+.form-sec-fold > .hint { margin: 0 0 10px; }
+.sec-sum { font-weight: normal; color: var(--muted); font-size: 12px; }
+.combo-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.combo-field.full { grid-column: 1 / -1; }
+.combo { position: relative; }
+.combo input[type="text"] { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 14px; color: var(--text); background: #fff; font-family: inherit; }
+.combo input[type="text"]:focus { outline: 2px solid #bfd3fb; border-color: var(--primary); }
+.combo-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 2px); margin: 0; padding: 4px 0; list-style: none; background: #fff; border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.12); max-height: 300px; overflow-y: auto; min-width: 280px; }
+.combo-list li { padding: 6px 10px; cursor: pointer; display: flex; flex-direction: column; color: var(--text); font-size: 14px; }
+.combo-list li small { color: var(--muted); font-size: 12px; }
+.combo-list li.active, .combo-list li[data-i]:hover { background: #eef3ff; }
+.combo-list li.combo-more, .combo-list li.combo-empty { cursor: default; color: var(--muted); font-size: 12px; }
+.combo-list li.combo-empty .btn-small { margin-top: 6px; align-self: flex-start; }
+.auto-badge { margin-left: 4px; }
+.ab { display: inline-block; font-size: 11px; line-height: 1.5; padding: 0 6px; border-radius: 9px; font-weight: 600; vertical-align: 1px; }
+.ab-auto { background: var(--ok-bg); color: var(--ok); }
+.ab-manual { background: #eef0f3; color: #4b5563; }
+.link-btn { border: none; background: none; padding: 0; color: var(--primary); text-decoration: underline; cursor: pointer; font: inherit; font-size: 12px; }
+.carry-note { border: 1px solid #c7d7fb; background: #f5f8ff; border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; font-size: 13px; line-height: 1.7; }
+.carry-note.new { border-color: var(--border); background: #fafbfc; }
+.carry-note.warn { border-color: var(--warning-border); background: var(--warning-bg); }
+.carry-note.muted { border-color: var(--border); background: #fafbfc; color: var(--muted); }
+.carry-note .btn-small { margin-left: 6px; }
+#similar-note .carry-note { margin: 2px 0 0; }
+.modal-actions { position: sticky; bottom: -24px; background: #fff; padding: 10px 0 4px; margin-bottom: -4px; border-top: 1px solid var(--border); z-index: 5; align-items: center; }
+.kbd-hint { margin-right: auto; }
+.grid-form label > .lbl { display: block; }
+#similar-note { grid-column: 1 / -1; }
+#similar-note:empty { display: none; }
+@media (max-width: 640px) {
+  .kbd-hint { display: none; }
+  .modal-actions { flex-wrap: wrap; justify-content: stretch; }
+  .modal-actions button { flex: 1 1 auto; }
+}

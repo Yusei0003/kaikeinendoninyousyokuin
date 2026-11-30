@@ -335,6 +335,10 @@
         return { date: staff.hireDate, estimated: false, manual: false, source: 'roster' };
       }
     }
+    // フルタイムの継続：直前に（フル以外の）任用が切れ目なくあれば、フルタイムはこの任用から（年目からは推定しない）
+    if (fullOnly && appointmentsOfStaff(data, appt.staffId).some((a) => a.status !== 'canceled' && a.id !== cur.id && a.end === addDaysISO(cur.start, -1))) {
+      return { date: cur.start, estimated: false, manual: false, source: 'history' };
+    }
     const y = yearInServiceOf(data, cur);
     if (y > 1 && cur.start.slice(5) === '04-01') {
       return { date: fiscalYearStart(fiscalYearOf(cur.start) - (y - 1)), estimated: true, manual: false, source: 'estimate' };
@@ -1050,6 +1054,83 @@
    * fy 年度に任用のある職員について、翌年度の任用案を作る（保存はしない）。
    * 同一職員に複数の任用がある場合は最も遅く終わるものを基にする。
    */
+  /* ------------------------------------------------------------
+   * 任用の入力を楽にする：前回の任用の引き継ぎ・判定値の自動入力
+   * ------------------------------------------------------------ */
+  // 前回の任用から引き継ぐ項目（年度ごとに確認する伺い・保険・切替時期・備考などは引き継がない）
+  const CARRY_FIELDS = ['deptCode', 'dept', 'workplace', 'title', 'account', 'budgetCode', 'type', 'payType', 'weeklyHours', 'hoursText',
+    'weeklyDays', 'annualWorkDays', 'baseAmount', 'payAmount', 'payDay', 'bonus', 'commuteDay', 'leaveGrant', 'serviceStart', 'fullTimeStart'];
+  /** 判定で決まる項目（任用の入力欄に自動で入れる） */
+  const AUTO_FIELDS = ['payAmount', 'payDay', 'commuteDay', 'bonus', 'annualLeave', 'socialIns', 'empIns', 'kyosaiSwitch', 'taishuSwitch'];
+  /** 職員の直近の任用（取消を除く）。beforeISO を渡すと、その日より前に始まった任用に限る */
+  function previousAppointment(data, staffId, beforeISO, excludeId) {
+    return data.appointments
+      .filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && a.id !== excludeId && (!beforeISO || a.start < beforeISO))
+      .sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0))[0] || null;
+  }
+  /**
+   * 前回の任用を引き継いだ任用案を作る。
+   * opts: { start, end, recruitMethod }（recruitMethod を省くと、上限を超える年度は公募・それ以外は再度の任用）
+   * 返り値：{ base, draft, continuous, gapDays, overLimit } または null（前回の任用がない＝新規採用）
+   */
+  function carryOverAppointment(data, staffId, opts, settings) {
+    const start = opts.start;
+    if (!staffId || !parseISO(start)) return null;
+    const base = previousAppointment(data, staffId, start, opts.excludeId);
+    if (!base) return null;
+    const targetFy = fiscalYearOf(start);
+    const sameFy = targetFy === fiscalYearOf(base.start);
+    const draft = { staffId, start, end: opts.end && parseISO(opts.end) ? opts.end : fiscalYearEnd(targetFy), fiscalYear: targetFy };
+    for (const f of CARRY_FIELDS) if (base[f] !== undefined && base[f] !== null && base[f] !== '') draft[f] = base[f];
+    // 任期が短いための「付与しない」は引き継がない
+    if (draft.leaveGrant === 'none') delete draft.leaveGrant;
+    const baseYear = yearInServiceOf(data, base);
+    let year = sameFy ? baseYear : baseYear + 1;
+    const limit = settings.reappointLimit;
+    const overLimit = !sameFy && limit != null && limit !== '' && year > Number(limit) + 1;
+    const method = opts.recruitMethod || (overLimit ? 'public' : 'reappoint');
+    if (method === 'public') year = 1;
+    draft.recruitMethod = method;
+    draft.yearInService = year;
+    const gapDays = base.end ? diffDays(base.end, start) : null;
+    return { base, draft, continuous: gapDays === 1, gapDays, overLimit };
+  }
+  /**
+   * 任用の判定値（市マニュアル）：給料・報酬額、支給日、期末手当、年休、社会保険、雇保／退手、切替時期。
+   * 値が決められないものは null。年休を付与しない場合は annualLeave を '' にする。
+   */
+  function appointmentAutoValues(data, rec, settings) {
+    const tmp = { ...data, appointments: data.appointments.filter((a) => a.id !== rec.id).concat([rec]) };
+    const md = (iso) => { const d = parseISO(iso); return d ? `${d.getMonth() + 1}/${d.getDate()}` : ''; };
+    const out = { payAmount: calcPay(rec, settings), payDay: expectedPayDay(rec) || null, bonus: bonusEligibility(rec, settings) || null };
+    out.commuteDay = out.payDay;
+    out.socialIns = null; out.empIns = null; out.kyosaiSwitch = null; out.taishuSwitch = null; out.annualLeave = null;
+    if (rec.staffId && parseISO(rec.start)) {
+      const soc = suggestSocialIns(tmp, rec, settings);
+      const emp = suggestEmpIns(tmp, rec, settings);
+      out.socialIns = soc ? soc.value || null : null;
+      out.empIns = emp ? emp.value || null : null;
+      const sw = fullTimeSwitchDates(tmp, rec, settings);
+      out.kyosaiSwitch = sw ? md(sw.kyosai) : '';
+      out.taishuSwitch = sw ? md(sw.taishu) : '';
+      const leave = annualLeaveInfo(tmp, rec, settings);
+      if (leave && !leave.granted) out.annualLeave = leave.defaultNone ? null : '';
+      else {
+        const days = annualLeaveDays(tmp, rec, settings);
+        out.annualLeave = days == null ? null : days;
+      }
+    }
+    return out;
+  }
+  /** 空欄の判定項目に判定値を入れる（入力済みの値は変えない） */
+  function fillAutoValues(data, rec, settings) {
+    const v = appointmentAutoValues(data, rec, settings);
+    for (const f of AUTO_FIELDS) {
+      if ((rec[f] === '' || rec[f] == null) && v[f] != null && v[f] !== '') rec[f] = v[f];
+    }
+    return rec;
+  }
+
   function buildNextYearPlan(data, fy, settings) {
     const nextFy = Number(fy) + 1;
     const latestByStaff = new Map();
@@ -1064,33 +1145,17 @@
         (a) => a.staffId === staffId && a.status !== 'canceled' && fiscalYearOf(a.start) === nextFy,
       );
       const ev = evaluationFor(data, staffId, fy);
-      // 前年度の任用内容を引き継ぎ、年度ごとに確認する項目（伺い・切替時期など）は空にする
-      const draft = {
-        ...base,
-        id: uid('ap'),
-        fiscalYear: nextFy,
-        start: fiscalYearStart(nextFy),
-        end: fiscalYearEnd(nextFy),
-        recruitMethod: 'reappoint',
-        yearInService: yearInServiceOf(data, base) + 1,
-        status: '',
-        ukagai: false,
-        kyosaiSwitch: '',
-        taishuSwitch: '',
-        socialIns: '',
-        empIns: '',
-        note: '',
-        renewals: [],
-        createdAt: undefined,
-      };
-      delete draft.createdAt;
-      delete draft.examId;
-      // 任期が短いための「付与しない」は翌年度（通年）には引き継がない
-      if (draft.leaveGrant === 'none') draft.leaveGrant = '';
-      if (draft.annualLeave !== '' && draft.annualLeave != null && annualLeaveInfo(data, draft, settings).granted) {
-        const days = annualLeaveDays({ ...data, appointments: data.appointments.concat([draft]) }, draft, settings);
-        if (days != null) draft.annualLeave = days;
+      // 前年度の任用内容を引き継ぎ（伺い・保険・切替時期・備考は年度ごとに確認するため引き継がない）、
+      // 社会保険・雇保／退手・切替時期・支給日・期末手当・年休は翌年度の判定値を入れる
+      const carry = carryOverAppointment(data, staffId, { start: fiscalYearStart(nextFy), end: fiscalYearEnd(nextFy), recruitMethod: 'reappoint' }, settings);
+      const draft = { ...carry.draft, id: uid('ap'), status: '', ukagai: false, renewals: [] };
+      // 年度内に別の任用（所属替えなど）がある場合も、その年度の最後の任用を引き継ぐ
+      if (carry.base.id !== base.id) {
+        for (const f of CARRY_FIELDS) if (base[f] !== undefined && base[f] !== null && base[f] !== '') draft[f] = base[f]; else delete draft[f];
+        if (draft.leaveGrant === 'none') delete draft.leaveGrant;
+        draft.yearInService = yearInServiceOf(data, base) + 1;
       }
+      fillAutoValues(data, draft, settings);
       const reasons = [];
       let recommend = true;
       if (already) { recommend = false; reasons.push(`${fyLabel(nextFy)}の任用が登録済み`); }
@@ -2218,6 +2283,7 @@
     holidaysOf, isHoliday, isWorkableDay, workableDays, requiredDays, monthRequirement, retirementDate, qualifyingStart, exceedDate,
     fullTimeSwitchDates, switchNoticeFrom, switchAlerts, SWITCH_LABEL, suggestSocialIns, suggestEmpIns, healthCheckRequired, serviceStartOf, continuousServiceYears, annualLeaveDays, annualLeaveInfo, LEAVE_GRANT_LABEL,
     parsePeriod, toWarekiShort, parseNinyoIchiran, ninyoIchiranRows,
+    CARRY_FIELDS, AUTO_FIELDS, previousAppointment, carryOverAppointment, appointmentAutoValues, fillAutoValues,
     parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, hasAppointmentOn,
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,

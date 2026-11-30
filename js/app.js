@@ -121,12 +121,14 @@ function closeModal() {
  * fields: [{ key, label, type, options:[[value,label]], required, hint, step, full }]
  * onSubmit(values) → 返り値が文字列ならエラー表示、false なら閉じない、それ以外は閉じる
  */
-function openForm(title, fields, values, onSubmit, { wide, before = '', after = '', submitLabel = '保存する' } = {}) {
-  const inputs = fields.map((f) => {
-    if (f.type === 'heading') return `<h4 class="form-heading">${escapeHtml(f.label)}</h4>`;
+function openForm(title, fields, values, onSubmit, { wide, before = '', after = '', submitLabel = '保存する', altSubmitLabel = '' } = {}) {
+  const fieldHtml = (f) => {
     const v = values[f.key] == null ? '' : values[f.key];
     const id = `f-${f.key}`;
     const req = f.required ? ' required' : '';
+    const badge = f.badge ? ` <span class="auto-badge" id="badge-${f.key}"></span>` : '';
+    const hint = f.hint || f.dynHint ? `<small id="hint-${f.key}">${escapeHtml(f.hint || '')}</small>` : '';
+    const reqMark = f.required ? ' <span class="req">必須</span>' : '';
     let control;
     if (f.type === 'select') {
       control = `<select id="${id}"${req}>${f.options.map(([ov, ol]) =>
@@ -134,16 +136,45 @@ function openForm(title, fields, values, onSubmit, { wide, before = '', after = 
     } else if (f.type === 'textarea') {
       control = `<textarea id="${id}" rows="${f.rows || 3}">${escapeHtml(v)}</textarea>`;
     } else if (f.type === 'checkbox') {
-      return `<label class="checkbox-label${f.full ? ' full' : ''}"><input type="checkbox" id="${id}"${v ? ' checked' : ''}> ${escapeHtml(f.label)}</label>`;
+      return `<label class="checkbox-label${f.full ? ' full' : ''}" id="wrap-${f.key}"><input type="checkbox" id="${id}"${v ? ' checked' : ''}> ${escapeHtml(f.label)}</label>`;
+    } else if (f.type === 'combo') {
+      // 検索しながら選ぶ入力欄（値は hidden に入れる）
+      const cur = f.items.find((it) => String(it.value) === String(v));
+      return `<div class="combo-field${f.full ? ' full' : ''}" id="wrap-${f.key}"><span class="combo-label">${escapeHtml(f.label)}${reqMark}${badge}</span>
+        <div class="combo"><input type="text" id="${id}-q" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(f.placeholder || '')}" value="${escapeHtml(cur ? cur.label : '')}">
+        <input type="hidden" id="${id}" value="${escapeHtml(cur ? cur.value : '')}"><ul class="combo-list" id="${id}-list" hidden></ul></div>${hint}</div>`;
     } else {
-      control = `<input type="${f.type || 'text'}" id="${id}" value="${escapeHtml(v)}"${f.step ? ` step="${f.step}"` : ''}${f.placeholder ? ` placeholder="${escapeHtml(f.placeholder)}"` : ''}${req}>`;
+      control = `<input type="${f.type || 'text'}" id="${id}" value="${escapeHtml(v)}"${f.step ? ` step="${f.step}"` : ''}${f.placeholder ? ` placeholder="${escapeHtml(f.placeholder)}"` : ''}${f.list ? ` list="dl-${f.key}" autocomplete="off"` : ''}${req}>${f.list ? `<datalist id="dl-${f.key}">${f.list.map((x) => `<option value="${escapeHtml(x)}">`).join('')}</datalist>` : ''}`;
     }
-    return `<label class="${f.full ? 'full' : ''}">${escapeHtml(f.label)}${f.required ? ' <span class="req">必須</span>' : ''}${control}${f.hint ? `<small>${escapeHtml(f.hint)}</small>` : ''}</label>`;
-  }).join('');
-  openModal(title, `${before}<form id="modal-form" class="grid-form">${inputs}</form>${after}
+    return `<label class="${f.full ? 'full' : ''}" id="wrap-${f.key}"><span class="lbl">${escapeHtml(f.label)}${reqMark}${badge}</span>${control}${hint}</label>`;
+  };
+  let inputs;
+  if (fields.some((f) => f.type === 'heading' && f.section)) {
+    // 見出しごとの区切り（section: 'fixed'＝常に表示、'open'/'closed'＝折りたたみ）
+    const groups = [];
+    for (const f of fields) {
+      if (f.type === 'heading') groups.push({ h: f, items: [] });
+      else if (groups.length) groups[groups.length - 1].items.push(f);
+      else groups.push({ h: null, items: [f] });
+    }
+    inputs = groups.map(({ h, items }) => {
+      const body = `<div class="form-sec-body">${items.map(fieldHtml).join('')}</div>`;
+      if (!h) return `<div class="form-sec full">${body}</div>`;
+      const sid = h.id || '';
+      if (h.section === 'open' || h.section === 'closed') {
+        return `<details class="form-sec form-sec-fold full" id="sec-${sid}"${h.section === 'open' ? ' open' : ''}><summary><span class="sec-title">${escapeHtml(h.label)}</span><span class="sec-sum" id="sum-${sid}"></span></summary>${h.note ? `<p class="hint">${escapeHtml(h.note)}</p>` : ''}${body}</details>`;
+      }
+      return `<div class="form-sec full" id="sec-${sid}"><h4 class="form-heading">${escapeHtml(h.label)}<span class="sec-sum" id="sum-${sid}"></span></h4>${body}</div>`;
+    }).join('');
+  } else {
+    inputs = fields.map((f) => (f.type === 'heading' ? `<h4 class="form-heading">${escapeHtml(f.label)}</h4>` : fieldHtml(f))).join('');
+  }
+  openModal(title, `${before}<form id="modal-form" class="grid-form" onsubmit="return false">${inputs}</form>${after}
     <div id="modal-errors"></div>
-    <div class="row-actions end"><button type="button" class="btn-secondary" id="modal-cancel">キャンセル</button>
+    <div class="row-actions end modal-actions"><small class="muted kbd-hint">Ctrl＋Enterで${escapeHtml(submitLabel)}</small><button type="button" class="btn-secondary" id="modal-cancel">キャンセル</button>
+    ${altSubmitLabel ? `<button type="button" class="btn-secondary" id="modal-submit-alt">${escapeHtml(altSubmitLabel)}</button>` : ''}
     <button type="button" class="btn-primary" id="modal-submit">${escapeHtml(submitLabel)}</button></div>`, { wide });
+  fields.filter((f) => f.type === 'combo').forEach((f) => bindCombo(f));
   const collect = () => {
     const out = {};
     for (const f of fields) {
@@ -155,19 +186,99 @@ function openForm(title, fields, values, onSubmit, { wide, before = '', after = 
     }
     return out;
   };
-  document.getElementById('modal-cancel').onclick = closeModal;
-  document.getElementById('modal-submit').onclick = () => {
+  const submit = (alt) => {
     const vals = collect();
     const missing = fields.filter((f) => f.required && (vals[f.key] === '' || vals[f.key] == null));
     if (missing.length) {
       document.getElementById('modal-errors').innerHTML = `<p class="error-text">${missing.map((f) => escapeHtml(f.label)).join('、')}を入力してください。</p>`;
+      // 入力漏れの欄が折りたたみの中にあれば開いて、その欄へ移る
+      const el = document.getElementById(`f-${missing[0].key}-q`) || document.getElementById(`f-${missing[0].key}`);
+      const sec = el && el.closest('details');
+      if (sec) sec.open = true;
+      if (el) el.focus();
       return;
     }
-    const res = onSubmit(vals);
+    const res = onSubmit(vals, { alt });
     if (typeof res === 'string') document.getElementById('modal-errors').innerHTML = res;
     else if (res !== false) closeModal();
   };
-  return { collect };
+  document.getElementById('modal-cancel').onclick = closeModal;
+  document.getElementById('modal-submit').onclick = () => submit(false);
+  if (altSubmitLabel) document.getElementById('modal-submit-alt').onclick = () => submit(true);
+  document.getElementById('modal-form').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(false); }
+  });
+  return { collect, submit };
+}
+/** 検索文字の正規化：全角半角・カタカナ/ひらがな・空白の違いを無視 */
+function searchKey(s) {
+  return String(s == null ? '' : s).normalize('NFKC').replace(/[\s　]/g, '').toLowerCase()
+    .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+/**
+ * 検索して選ぶ入力欄。f.items: [{ value, label, sub, search }]
+ * ↑↓で移動、Enterで決定、Escで閉じる。選ぶと hidden の値を変えて change を発生させる。
+ */
+function bindCombo(f) {
+  const q = document.getElementById(`f-${f.key}-q`);
+  const hid = document.getElementById(`f-${f.key}`);
+  const list = document.getElementById(`f-${f.key}-list`);
+  let shown = [];
+  let idx = -1;
+  const pick = (it) => {
+    q.value = it ? it.label : '';
+    const changed = hid.value !== String(it ? it.value : '');
+    hid.value = it ? it.value : '';
+    list.hidden = true;
+    q.classList.toggle('combo-unset', !it);
+    if (changed) hid.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const render = () => {
+    const key = searchKey(q.value);
+    const items = f.items.map((it) => {
+      const k = it.search || searchKey(`${it.label} ${it.sub || ''}`);
+      const pos = key ? k.indexOf(key) : 0;
+      return { it, pos };
+    }).filter((x) => x.pos >= 0).sort((a, b) => (a.pos === 0 ? 0 : 1) - (b.pos === 0 ? 0 : 1));
+    shown = items.slice(0, 40).map((x) => x.it);
+    idx = shown.length ? 0 : -1;
+    list.innerHTML = shown.length
+      ? shown.map((it, i) => `<li data-i="${i}" class="${i === idx ? 'active' : ''}"><span>${escapeHtml(it.label)}</span>${it.sub ? `<small>${escapeHtml(it.sub)}</small>` : ''}</li>`).join('')
+        + (items.length > shown.length ? `<li class="combo-more">ほか${items.length - shown.length}件（続けて入力すると絞り込めます）</li>` : '')
+      : `<li class="combo-empty">「${escapeHtml(q.value)}」に当てはまる${escapeHtml(f.emptyLabel || '候補')}がありません。${f.emptyAction ? `<button type="button" class="btn-small" id="f-${f.key}-empty">${escapeHtml(f.emptyAction)}</button>` : ''}</li>`;
+    list.hidden = false;
+    const btn = document.getElementById(`f-${f.key}-empty`);
+    if (btn) btn.onmousedown = (e) => { e.preventDefault(); f.onEmpty(q.value); };
+  };
+  const move = (d) => {
+    if (!shown.length) return;
+    idx = (idx + d + shown.length) % shown.length;
+    list.querySelectorAll('li[data-i]').forEach((li) => li.classList.toggle('active', Number(li.dataset.i) === idx));
+    const act = list.querySelector('li.active');
+    if (act) act.scrollIntoView({ block: 'nearest' });
+  };
+  q.addEventListener('focus', () => { if (hid.value) q.select(); render(); });
+  q.addEventListener('input', render);
+  q.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (list.hidden) render(); else move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (!list.hidden && idx >= 0) pick(shown[idx]); }
+    else if (e.key === 'Escape') { if (!list.hidden) { e.stopPropagation(); list.hidden = true; } }
+  });
+  list.addEventListener('mousedown', (e) => {
+    const li = e.target.closest('li[data-i]');
+    if (!li) return;
+    e.preventDefault();
+    pick(shown[Number(li.dataset.i)]);
+  });
+  q.addEventListener('blur', () => {
+    list.hidden = true;
+    // 選ばずに離れたら、元の選択に戻す（文字を消した場合は未選択）
+    const cur = f.items.find((it) => String(it.value) === hid.value);
+    if (!q.value.trim()) pick(null);
+    else q.value = cur ? cur.label : '';
+  });
+  f.setValue = (v) => pick(f.items.find((it) => String(it.value) === String(v)) || null);
 }
 
 /* ------------------------------------------------------------
@@ -418,9 +529,9 @@ function staffFields() {
     { key: 'note', label: '備考', type: 'textarea', full: true },
   ];
 }
-function openStaffForm(staff, afterSave) {
+function openStaffForm(staff, afterSave, preset) {
   const isNew = !staff;
-  openForm(isNew ? '職員を追加' : '職員情報を編集', staffFields(), staff || {}, (v) => {
+  openForm(isNew ? '職員を追加' : '職員情報を編集', staffFields(), staff || preset || {}, (v) => {
     if (v.number && DATA.staff.some((s) => s.number === v.number && (!staff || s.id !== staff.id))) {
       return '<p class="error-text">同じ職員番号の職員が既に登録されています。</p>';
     }
@@ -603,47 +714,95 @@ const INS_EMP_OPTIONS = [['', '未記入'], ['雇用保険', '雇用保険'], ['
 const UMU_OPTIONS = [['', '未記入'], ['有', '有'], ['無', '無']];
 const CHECK_OPTIONS = [['', '未記入'], ['済', '済'], ['未', '未'], ['-', '-（対象外）']];
 
-function appointFields(fy = currentFy(), deptCode = '') {
+/** 任用の入力候補（所属・業務内容・就業場所）。よく使うものから並べる */
+function appointSuggestions() {
+  const count = (m, k) => { if (k) m.set(k, (m.get(k) || 0) + 1); };
+  const depts = new Map(); const codes = new Map(); const titles = new Map(); const places = new Map();
+  const deptByCode = new Map(); const codeByDept = new Map();
+  const titleByDept = new Map(); const placeByDept = new Map();
+  const pair = (code, dept) => {
+    if (code && dept) { deptByCode.set(String(code), dept); codeByDept.set(dept, String(code)); }
+  };
+  DATA.staff.forEach((s) => { count(depts, s.rosterDept); count(codes, s.rosterDeptCode); pair(s.rosterDeptCode, s.rosterDept); });
+  (DATA.kamoku || []).forEach((k) => { count(depts, k.dept); count(codes, k.deptCode); pair(k.deptCode, k.dept); });
+  DATA.appointments.slice().sort((a, b) => String(a.start).localeCompare(String(b.start))).forEach((a) => {
+    count(depts, a.dept); count(codes, a.deptCode); count(titles, a.title); count(places, a.workplace); pair(a.deptCode, a.dept);
+    if (a.dept && a.title) { if (!titleByDept.has(a.dept)) titleByDept.set(a.dept, new Map()); count(titleByDept.get(a.dept), a.title); }
+    if (a.dept && a.workplace) { if (!placeByDept.has(a.dept)) placeByDept.set(a.dept, new Map()); count(placeByDept.get(a.dept), a.workplace); }
+  });
+  const sorted = (m) => [...m.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'ja')).map((x) => x[0]);
+  // 同じ所属で使われたものを先に
+  const forDept = (all, byDept, dept) => {
+    const first = byDept.has(dept) ? sorted(byDept.get(dept)) : [];
+    return first.concat(sorted(all).filter((x) => !first.includes(x)));
+  };
+  return {
+    depts: sorted(depts), codes: sorted(codes), deptByCode, codeByDept,
+    titlesFor: (dept) => forDept(titles, titleByDept, dept),
+    placesFor: (dept) => forDept(places, placeByDept, dept),
+  };
+}
+/** 職員を検索して選ぶ候補（対象年度・前年度に任用のある職員を先に） */
+function staffComboItems(fy) {
+  const latest = new Map();
+  for (const a of DATA.appointments) {
+    if (a.status === 'canceled' || !a.start) continue;
+    const cur = latest.get(a.staffId);
+    if (!cur || a.start > cur.start) latest.set(a.staffId, a);
+  }
+  const recent = (s) => { const a = latest.get(s.id); return a && C.fiscalYearOf(a.start) >= fy - 1 ? 0 : 1; };
+  return DATA.staff.slice()
+    .sort((a, b) => recent(a) - recent(b) || String(a.kana || a.name).localeCompare(String(b.kana || b.name), 'ja'))
+    .map((s) => {
+      const a = latest.get(s.id);
+      const inFy = DATA.appointments.some((x) => x.staffId === s.id && x.status !== 'canceled' && x.start && C.fiscalYearOf(x.start) === fy);
+      const sub = [s.kana, a ? `${fyShort(C.fiscalYearOf(a.start))}年度 ${a.dept || ''}・${a.title || ''}` : '任用なし', inFy ? `${fyShort(fy)}年度は登録済み` : ''].filter(Boolean).join('／');
+      return { value: s.id, label: `${s.number ? `${s.number} ` : ''}${s.name}`, sub, search: searchKey(`${s.number || ''} ${s.name} ${s.kana || ''}`) };
+    });
+}
+const LEAVE_GRANT_OPTIONS = () => Object.entries(C.LEAVE_GRANT_LABEL);
+function appointFields(fy, values, sugg, { isNew, onNewStaff } = {}) {
+  const deptCode = values.deptCode || '';
   return [
-    { type: 'heading', label: '職員・任用' },
-    { key: 'staffId', label: '職員', type: 'select', options: staffOptions(), required: true },
+    { type: 'heading', label: '職員・任用期間', section: 'fixed', id: 'who' },
+    { key: 'staffId', label: '職員', type: 'combo', items: staffComboItems(fy), required: true, placeholder: '番号・氏名・かなで検索（例：0912、かくう）', emptyLabel: '職員', emptyAction: '職員台帳に追加する', onEmpty: onNewStaff, hint: '選ぶと、前回の任用から所属・業務内容・勤務時間・報酬などを引き継ぎます' },
     { key: 'recruitMethod', label: '採用方法', type: 'select', options: Object.entries(C.RECRUIT_LABEL) },
-    { key: 'yearInService', label: '会計年度（3年周期の何年目）', type: 'number', hint: '公募の判断用。採用月にかかわらず採用した年度を1年目と数え、公募で1年目に戻る（例：R5.11採用→R5が1年目、R8.4に公募）。空欄なら任用履歴から自動計算' },
-    { key: 'serviceStart', label: '勤続開始日（途中で途切れた場合など）', type: 'date', hint: '空欄なら任用履歴→職員名簿の採用日の順で自動計算（年休に使用）。採用後に途切れがあり、履歴がない場合に入力' },
-    { key: 'fullTimeStart', label: 'フルタイム継続開始日（履歴がない場合）', type: 'date', hint: 'フルタイムで切れ目なく勤務している最初の任用日。空欄なら任用履歴から自動計算（退手・共済の切替に使用）' },
+    { key: 'start', label: '任用期間（開始）', type: 'date', required: true },
+    { key: 'end', label: '任用期間（終了）', type: 'date', required: true, dynHint: true },
     { key: 'ukagai', label: '任用伺い 受理済み（○）', type: 'checkbox' },
-    { type: 'heading', label: '所属・業務' },
-    { key: 'deptCode', label: '所属CD' },
-    { key: 'dept', label: '所属名', required: true },
-    { key: 'workplace', label: '就業場所' },
-    { key: 'title', label: '業務内容', required: true, placeholder: '例：保育士、事務補助員' },
-    { key: 'kamokuSel', label: '科目（科目管理の一覧から選ぶ）', type: 'select', options: kamokuOptions(fy, deptCode), full: true, hint: 'フルタイム・月額パートのみ登録します（日額・時間額パートは対象外）。選ぶと会計・予算科目に入ります。一覧にない科目は科目管理で追加してください' },
+    { type: 'heading', label: '所属・業務', section: 'fixed', id: 'dept' },
+    { key: 'deptCode', label: '所属CD', list: sugg.codes, placeholder: '例：1100' },
+    { key: 'dept', label: '所属名', required: true, list: sugg.depts, placeholder: '例：総務課' },
+    { key: 'title', label: '業務内容', required: true, list: sugg.titlesFor(values.dept), placeholder: '例：保育士、事務補助員' },
+    { key: 'workplace', label: '就業場所', list: sugg.placesFor(values.dept) },
+    { key: 'hoikushiCheck', label: '保育士特定登録取消者管理システム', type: 'select', options: CHECK_OPTIONS },
+    { key: 'kamokuSel', label: '科目（科目管理の一覧から選ぶ）', type: 'select', options: kamokuOptions(fy, deptCode), full: true, hint: 'フルタイム・月額パートのみ登録します（日額・時間額パートは対象外）。選ぶと会計・予算科目が入ります' },
+    { type: 'heading', label: '勤務時間・報酬', section: 'fixed', id: 'work' },
+    { key: 'kubun', label: '区分', type: 'select', options: KUBUN_OPTIONS },
+    { key: 'weeklyHours', label: '勤務時間/週（時間）', type: 'number', step: '0.25', hint: `フルは${DATA.settings.fullTimeWeeklyHours}時間（入れるとフルに合わせます）` },
+    { key: 'baseAmount', label: '基礎額（円）', type: 'number', hint: '給料・報酬額の算定に使います（月額パートは基礎額×週時間÷フルの時間）' },
+    { key: 'payAmount', label: '給料・報酬額（円）', type: 'number', badge: true, dynHint: true },
+    { key: 'weeklyDays', label: '1週間の勤務日数', type: 'number', hint: '日額・時間額パートは入力（年休の判定に使用）' },
+    { key: 'hoursText', label: '勤務時間の記載（週時間が空欄のとき）', placeholder: '例：随時' },
+    { key: 'annualWorkDays', label: '任用期間の勤務日数（週で定めない場合）', type: 'number' },
+    { type: 'heading', label: '判定で自動入力する項目', section: 'closed', id: 'auto', note: '区分・任用期間・勤務時間から市マニュアルに沿って自動で入ります。書き換えた項目は「手入力」になり、それ以降は自動では変わりません（「判定どおりにする」で戻せます）。' },
+    { key: 'payDay', label: '給料・報酬支給日', placeholder: '毎月21日／翌月21日', badge: true, dynHint: true },
+    { key: 'commuteDay', label: '通勤手当支給日', placeholder: '毎月21日／翌月21日', badge: true, dynHint: true },
+    { key: 'bonus', label: '期末手当 支給の有無', type: 'select', options: UMU_OPTIONS, badge: true, dynHint: true },
+    { key: 'leaveGrant', label: '年休の付与', type: 'select', options: LEAVE_GRANT_OPTIONS() },
+    { key: 'annualLeave', label: '年休（日数）', type: 'number', badge: true, dynHint: true },
+    { key: 'socialIns', label: '社会保険（任用開始時）', type: 'select', options: INS_SOCIAL_OPTIONS, badge: true, dynHint: true },
+    { key: 'kyosaiSwitch', label: '健保→共済 切替時期', placeholder: '例：4/1', badge: true, dynHint: true },
+    { key: 'empIns', label: '雇保／退手（任用開始時）', type: 'select', options: INS_EMP_OPTIONS, badge: true, dynHint: true },
+    { key: 'taishuSwitch', label: '雇保→退手 切替時期', placeholder: '例：10/1', badge: true, dynHint: true },
+    { type: 'heading', label: 'そのほかの項目', section: 'closed', id: 'more' },
+    { key: 'yearInService', label: '会計年度（3年周期の何年目）', type: 'number', dynHint: true },
     { key: 'account', label: '会計' },
     { key: 'budgetCode', label: '予算科目', hint: '所属（課）＋款項目コード（例：総務課-20106000115）' },
-    { type: 'heading', label: '任用期間・勤務時間' },
-    { key: 'kubun', label: '区分', type: 'select', options: KUBUN_OPTIONS },
-    { key: 'start', label: '任用期間（開始）', type: 'date', required: true },
-    { key: 'end', label: '任用期間（終了）', type: 'date', required: true, hint: '開始日の属する会計年度の3月31日まで' },
-    { key: 'weeklyHours', label: '勤務時間/週（時間）', type: 'number', step: '0.25', hint: `フルは${DATA.settings.fullTimeWeeklyHours}時間。日額・時間額で定まらない場合は空欄` },
-    { key: 'hoursText', label: '勤務時間の記載（週時間が空欄のとき）', placeholder: '例：随時' },
-    { key: 'weeklyDays', label: '1週間の勤務日数', type: 'number', hint: 'フル・月額パートは5日として判定。日額・時間額パートは入力（年休の判定に使用）' },
-    { key: 'annualWorkDays', label: '任用期間の勤務日数（週で定めない場合）', type: 'number' },
-    { key: 'leaveGrant', label: '年休の付与', type: 'select', options: Object.entries(C.LEAVE_GRANT_LABEL) },
-    { key: 'annualLeave', label: '年休（日数）', type: 'number', hint: '付与日数（前年度からの繰越分は含めない）。時間額パートで付与する場合はここに手入力' },
-    { type: 'heading', label: '給料・報酬・手当' },
-    { key: 'baseAmount', label: '基礎額（円）', type: 'number' },
-    { key: 'payAmount', label: '給料・報酬額（円）', type: 'number', hint: '月額・日額・時間額（区分による）' },
-    { key: 'payDay', label: '給料・報酬支給日', placeholder: '毎月21日／翌月21日' },
-    { key: 'bonus', label: '期末手当 支給の有無', type: 'select', options: UMU_OPTIONS },
-    { key: 'commuteDay', label: '通勤手当支給日', placeholder: '毎月21日／翌月21日' },
-    { type: 'heading', label: '社会保険・雇用保険・確認事項' },
-    { key: 'socialIns', label: '社会保険（4/1時点）', type: 'select', options: INS_SOCIAL_OPTIONS },
-    { key: 'kyosaiSwitch', label: '健保→共済 切替時期', placeholder: '例：4/1' },
-    { key: 'empIns', label: '雇保／退手（4/1時点）', type: 'select', options: INS_EMP_OPTIONS },
-    { key: 'taishuSwitch', label: '雇保→退手 切替時期', placeholder: '例：10/1' },
-    { key: 'hoikushiCheck', label: '保育士特定登録取消者管理システム', type: 'select', options: CHECK_OPTIONS },
+    { key: 'serviceStart', label: '勤続開始日（途中で途切れた場合など）', type: 'date', hint: '空欄なら任用履歴→職員名簿の採用日の順で自動計算（年休に使用）' },
+    { key: 'fullTimeStart', label: 'フルタイム継続開始日（履歴がない場合）', type: 'date', hint: '空欄なら任用履歴から自動計算（退手・共済の切替に使用）' },
     { key: 'note', label: '備考', type: 'textarea', full: true },
-    { key: 'canceled', label: 'この任用を取り消す（記録は残す）', type: 'checkbox', full: true },
+    ...(isNew ? [] : [{ key: 'canceled', label: 'この任用を取り消す（記録は残す）', type: 'checkbox', full: true }]),
   ];
 }
 /** フォームの値から任用レコードを組み立てる */
@@ -707,19 +866,41 @@ function judgeHtml(j) {
   <button type="button" class="btn-secondary" id="judge-apply">判定結果を入力欄に反映</button>
   <small class="muted">（給料・報酬額、支給日、期末手当、年休、社会保険、雇保/退手、切替時期を上書きします）</small></div>`;
 }
-function openAppointForm(appt, preset = {}) {
+/**
+ * 任用の登録・編集フォーム。
+ * - 職員を選ぶと前回の任用を引き継ぐ（新規登録のみ）
+ * - 判定で決まる項目は自動で入れる（書き換えた項目は手入力として扱い、自動では変えない）
+ * - よく変わる項目だけを上に、残りは折りたたみ
+ * preset：最初から入れておく値（引き継ぎで上書きしない）。opts.seq：続けて登録の何人目か
+ */
+function openAppointForm(appt, preset = {}, opts = {}) {
   if (!DATA.staff.length) { alert('先に職員台帳に職員を登録してください。'); return; }
   const isNew = !appt;
   const fy = currentFy();
+  const S = DATA.settings;
   const { onSaved, ...presetValues } = preset;
   const values = appt ? { ...appt, kubun: C.kubunOf(appt), canceled: appt.status === 'canceled' } : {
     recruitMethod: 'public', kubun: 'part_monthly', start: C.fiscalYearStart(fy), end: C.fiscalYearEnd(fy), ...presetValues,
   };
+  if (isNew && !presetValues.kubun && (presetValues.type || presetValues.payType)) values.kubun = C.kubunOf(presetValues);
+  // 引き継ぎで上書きしない項目（最初から値が渡されたもの。任用期間・区分の既定値は除く）
+  const protectedKeys = new Set(Object.keys(presetValues).filter((k) => presetValues[k] !== '' && presetValues[k] != null && !['start', 'end'].includes(k)));
+  if (presetValues.type || presetValues.payType) protectedKeys.add('kubun');
   const formFy = values.start ? C.fiscalYearOf(values.start) : fy;
   values.kamokuSel = (C.kamokuOfAppointment(DATA, values) || {}).id || '';
+  const sugg = appointSuggestions();
+  let form;
+  const onNewStaff = (q) => {
+    const keep = form.collect();
+    delete keep.staffId;
+    const pre = /^\d+$/.test(q.trim()) ? { number: q.trim() } : { name: q.trim() };
+    openStaffForm(null, (st) => setTimeout(() => openAppointForm(null, { ...keep, staffId: st.id, onSaved }, opts)), pre);
+  };
+  const fields = appointFields(formFy, values, sugg, { isNew, onNewStaff });
+  const staffField = fields.find((f) => f.key === 'staffId');
   const trySave = (v, force) => {
     const rec = appointFromForm(v, appt);
-    const issues = C.validateAppointment(rec, DATA, DATA.settings);
+    const issues = C.validateAppointment(rec, DATA, S);
     const errors = issues.filter((i) => i.level === 'error');
     if (errors.length && !rec.status) return issuesHtml(issues);
     const warns = issues.filter((i) => i.level === 'warn');
@@ -731,70 +912,298 @@ function openAppointForm(appt, preset = {}) {
     else Object.assign(appt, rec);
     if (onSaved) onSaved(rec);
     saveData();
-    showToast(isNew ? '任用を登録しました。' : '任用を更新しました。');
+    showToast(`${isNew ? '任用を登録しました' : '任用を更新しました'}（${staffName(rec.staffId)}）`);
     return undefined;
   };
-  const form = openForm(isNew ? '任用を登録' : '任用を編集', appointFields(formFy, values.deptCode), values, (v) => {
+  const next = (v) => setTimeout(() => openAppointForm(null, { start: v.start, end: v.end }, { seq: (opts.seq || 1) + 1 }), 0);
+  const title = isNew ? `任用を登録${opts.seq > 1 ? `（続けて登録：${opts.seq}人目）` : ''}` : `任用を編集：${staffName(appt.staffId)}`;
+  form = openForm(title, fields, values, (v, { alt }) => {
     const res = trySave(v, false);
     if (typeof res === 'string') {
       setTimeout(() => {
         const f = document.getElementById('modal-force');
-        if (f) f.onclick = () => { if (trySave(form.collect(), true) === undefined) closeModal(); };
+        if (f) f.onclick = () => { const v2 = form.collect(); if (trySave(v2, true) === undefined) { closeModal(); if (alt) next(v2); } };
       });
-    }
+    } else if (alt) next(v);
     return res;
-  }, { wide: true, after: '<div id="judge-area"></div>' });
+  }, {
+    wide: true,
+    before: '<div id="carry-note"></div>',
+    after: '<div id="judge-area"></div>',
+    submitLabel: isNew ? '登録する' : '保存する',
+    altSubmitLabel: isNew ? '登録して続けて入力' : '',
+  });
 
-  const refreshJudge = () => {
-    const rec = appointFromForm(form.collect(), appt);
-    const j = judgeAppointment(rec);
-    document.getElementById('judge-area').innerHTML = judgeHtml(j);
-    document.getElementById('judge-apply').onclick = () => {
-      const set = (key, val) => { if (val != null && val !== '') document.getElementById(`f-${key}`).value = val; };
-      set('payAmount', j.payAmount);
-      set('payDay', j.payDay);
-      set('commuteDay', j.commuteDay);
-      set('bonus', j.bonus);
-      if (j.leave && !j.leave.granted) {
-        // 時間額パートの既定（付与しない）では手入力した日数を消さない
-        if (!j.leave.defaultNone) document.getElementById('f-annualLeave').value = '';
-      } else set('annualLeave', j.annualLeave);
-      set('socialIns', j.socialIns);
-      set('empIns', j.empIns);
-      document.getElementById('f-kyosaiSwitch').value = j.kyosaiSwitch || '';
-      document.getElementById('f-taishuSwitch').value = j.taishuSwitch || '';
-      refreshJudge();
+  const el = (k) => document.getElementById(`f-${k}`);
+  const AUTO = C.AUTO_FIELDS;
+  const mode = {};
+  const touched = new Set();
+  const snapshot = {};
+  ['recruitMethod', 'yearInService', 'kubun', ...C.CARRY_FIELDS].forEach((k) => { if (el(k)) snapshot[k] = el(k).value; });
+  let carried = null; // 引き継いだ前回の任用（{ base, draft, keys }）
+  const rec = () => appointFromForm(form.collect(), appt);
+  const setVal = (k, v) => {
+    const e = el(k);
+    if (!e) return;
+    const val = v == null ? '' : String(v);
+    if (e.tagName === 'SELECT' && val !== '' && ![...e.options].some((o) => o.value === val)) e.add(new Option(val, val));
+    e.value = val;
+  };
+  const same = (a, b) => String(a == null ? '' : a) === String(b == null ? '' : b);
+  const fmt = (k, v) => (v === '' || v == null ? '空欄' : k === 'payAmount' ? `${Number(v).toLocaleString('ja-JP')}円` : k === 'annualLeave' ? `${v}日` : String(v));
+
+  // 判定項目の初期状態：新規は空欄・判定どおりなら自動、編集は判定どおりの値だけ自動
+  const av0 = C.appointmentAutoValues(DATA, rec(), S);
+  for (const k of AUTO) {
+    const cur = el(k).value;
+    mode[k] = (cur === '' && isNew) || (cur !== '' && av0[k] != null && same(cur, av0[k])) ? 'auto' : 'manual';
+  }
+
+  /* ---------- 所属・科目・候補 ---------- */
+  const setList = (k, arr) => { const dl = document.getElementById(`dl-${k}`); if (dl) dl.innerHTML = arr.map((x) => `<option value="${escapeHtml(x)}">`).join(''); };
+  const rebuildKamoku = () => {
+    const sel = el('kamokuSel');
+    const cur = sel.value;
+    const f = el('start').value ? C.fiscalYearOf(el('start').value) : fy;
+    sel.innerHTML = kamokuOptions(f, el('deptCode').value).map(([v, l]) => `<option value="${escapeHtml(v)}">${escapeHtml(l)}</option>`).join('');
+    const match = C.kamokuOfAppointment(DATA, { start: el('start').value, budgetCode: el('budgetCode').value, dept: el('dept').value, deptCode: el('deptCode').value });
+    sel.value = [...sel.options].some((o) => o.value === cur) ? cur : (match ? match.id : '');
+  };
+  const syncKamoku = () => {
+    const ok = ['full', 'part_monthly'].includes(el('kubun').value);
+    ['kamokuSel', 'account', 'budgetCode'].forEach((k) => { el(k).disabled = !ok; });
+    if (!ok) el('kamokuSel').value = '';
+  };
+  const show = (k, on) => { const w = document.getElementById(`wrap-${k}`); if (w) w.style.display = on ? '' : 'none'; };
+  const syncVisibility = () => {
+    const kb = el('kubun').value;
+    const dayHour = kb === 'part_daily' || kb === 'part_hourly';
+    show('weeklyDays', dayHour || el('weeklyDays').value !== '');
+    show('annualWorkDays', dayHour || el('annualWorkDays').value !== '');
+    show('hoursText', dayHour || el('hoursText').value !== '');
+    show('hoikushiCheck', /保育/.test(el('title').value) || el('hoikushiCheck').value !== '');
+    show('kyosaiSwitch', kb === 'full' || el('kyosaiSwitch').value !== '');
+    show('taishuSwitch', kb === 'full' || el('taishuSwitch').value !== '');
+  };
+
+  /* ---------- 判定値の自動入力 ---------- */
+  let lastJ = null;
+  const applyAuto = () => {
+    const r = rec();
+    const av = C.appointmentAutoValues(DATA, r, S);
+    for (const k of AUTO) if (mode[k] === 'auto' && av[k] != null) setVal(k, av[k]);
+    const r2 = rec();
+    lastJ = judgeAppointment(r2);
+    for (const k of AUTO) {
+      const cur = el(k).value;
+      const badge = document.getElementById(`badge-${k}`);
+      const hint = document.getElementById(`hint-${k}`);
+      if (badge) badge.innerHTML = mode[k] === 'auto' ? '<span class="ab ab-auto">自動</span>' : '<span class="ab ab-manual">手入力</span>';
+      if (!hint) continue;
+      let h = '';
+      if (mode[k] === 'auto' && av[k] == null) h = '判定できません（区分・任用期間・勤務時間を確認）';
+      else if (k === 'annualLeave' && lastJ.leave && !lastJ.leave.granted) h = `付与しない：${lastJ.leave.reason}`;
+      else if (k === 'socialIns' && lastJ.socialNote) h = lastJ.socialNote;
+      if (mode[k] === 'manual' && av[k] != null && !same(cur, av[k])) {
+        h = `判定：${escapeHtml(fmt(k, av[k]))} <button type="button" class="link-btn" data-auto-reset="${k}">判定どおりにする</button>`;
+      } else h = escapeHtml(h);
+      hint.innerHTML = h;
+    }
+    document.getElementById('judge-area').innerHTML = judgeHtml(lastJ);
+    const apply = document.getElementById('judge-apply');
+    apply.textContent = 'すべて判定どおりにする';
+    apply.nextElementSibling.textContent = '（手入力にした項目も含めて、判定で決まる項目をすべて自動に戻します）';
+    apply.onclick = () => { AUTO.forEach((k) => { mode[k] = 'auto'; }); refresh(); };
+  };
+  const updateSummaries = () => {
+    const v = (k) => el(k).value;
+    const manual = AUTO.filter((k) => mode[k] === 'manual').length;
+    const sw = [v('kyosaiSwitch') ? `共済 ${v('kyosaiSwitch')}〜` : '', v('taishuSwitch') ? `退手 ${v('taishuSwitch')}〜` : ''].filter(Boolean).join('・');
+    document.getElementById('sum-auto').textContent = [
+      v('payDay') || '支給日：未定', `期末 ${v('bonus') || '—'}`, v('annualLeave') !== '' ? `年休 ${v('annualLeave')}日` : '年休なし',
+      `${v('socialIns') || '社保未定'}／${v('empIns') || '雇保未定'}${sw ? `（${sw}）` : ''}`,
+    ].join('・') + (manual ? `　手入力 ${manual}項目` : '');
+    const y = v('yearInService') || (lastJ && lastJ.year);
+    document.getElementById('sum-more').textContent = [y ? `${y}年目` : '', v('budgetCode') ? `予算科目 ${v('budgetCode')}` : '', v('serviceStart') ? `勤続 ${v('serviceStart')}〜` : '', v('note') ? '備考あり' : ''].filter(Boolean).join('・');
+    const st = el('start').value;
+    const endHint = document.getElementById('hint-end');
+    if (endHint) endHint.textContent = st ? `${C.fyLabel(C.fiscalYearOf(st))}の末日（${C.formatDateJa(C.fiscalYearEnd(C.fiscalYearOf(st)))}）まで` : '開始日の属する会計年度の3月31日まで';
+    const yh = document.getElementById('hint-yearInService');
+    if (yh) yh.textContent = `空欄なら任用履歴から自動計算。公募で1年目に戻る${lastJ && lastJ.year ? `（現在の判定：${lastJ.year}年目${lastJ.publicFy ? `・${fyShort(lastJ.publicFy)}年度に公募` : ''}）` : ''}`;
+  };
+
+  /* ---------- 前回の任用の引き継ぎ ---------- */
+  const carryKeys = ['recruitMethod', 'yearInService', 'kubun', ...C.CARRY_FIELDS.filter((k) => !['type', 'payType'].includes(k))];
+  const canSet = (k) => !touched.has(k) && !protectedKeys.has(k);
+  const restoreCarry = () => {
+    if (!carried) return;
+    for (const k of carried.keys) if (canSet(k)) setVal(k, snapshot[k]);
+    carried = null;
+  };
+  const doCarry = () => {
+    const note = document.getElementById('carry-note');
+    const sid = el('staffId').value;
+    if (!isNew) { note.innerHTML = ''; return; }
+    restoreCarry();
+    if (!sid) { note.innerHTML = ''; refresh(); return; }
+    const start = el('start').value || C.fiscalYearStart(fy);
+    const recruit = touched.has('recruitMethod') || protectedKeys.has('recruitMethod') ? el('recruitMethod').value : undefined;
+    const c = C.carryOverAppointment(DATA, sid, { start, end: el('end').value, recruitMethod: recruit }, S);
+    const dup = DATA.appointments.find((a) => a.staffId === sid && a.status !== 'canceled' && a.start && C.fiscalYearOf(a.start) === C.fiscalYearOf(start));
+    const dupHtml = dup ? `<div class="carry-note warn">この職員は${C.fyLabel(C.fiscalYearOf(start))}の任用が登録済みです（${escapeHtml(dup.dept)}・${escapeHtml(dup.title)}、${C.toWarekiShort(dup.start)}〜${C.toWarekiShort(dup.end)}）。年度途中の所属替えなどでなければ、その任用を編集してください。
+      <button type="button" class="btn-small" id="carry-open-dup">その任用を開く</button></div>` : '';
+    if (!c) {
+      if (canSet('recruitMethod')) setVal('recruitMethod', 'public');
+      if (canSet('yearInService')) setVal('yearInService', 1);
+      carried = { keys: ['recruitMethod', 'yearInService'] };
+      note.innerHTML = `${dupHtml}<div class="carry-note new">この職員の任用はまだありません（<strong>新規採用</strong>：公募・1年目）。所属・業務内容・区分・勤務時間を入力してください。</div>`;
+    } else {
+      const d = { ...c.draft, kubun: C.kubunOf(c.draft) };
+      const keys = [];
+      for (const k of carryKeys) {
+        if (!canSet(k) || !el(k)) continue;
+        setVal(k, d[k] != null ? d[k] : snapshot[k]);
+        keys.push(k);
+        if (AUTO.includes(k)) mode[k] = 'carry';
+      }
+      carried = { base: c.base, draft: c.draft, keys };
+      // 引き継いだ報酬額・支給日などは、判定と同じなら自動、違えば手入力として扱う
+      const av = C.appointmentAutoValues(DATA, rec(), S);
+      for (const k of AUTO) if (mode[k] === 'carry') mode[k] = el(k).value === '' || (av[k] != null && same(el(k).value, av[k])) ? 'auto' : 'manual';
+      rebuildKamoku();
+      const b = c.base;
+      const gap = c.gapDays != null && c.gapDays > 1 ? `<br><span class="warn-text">前回の任用（${C.toWarekiShort(b.end)}まで）から${c.gapDays - 1}日あいています。勤続・年目を確認してください。</span>` : '';
+      const over = c.overLimit && el('recruitMethod').value === 'public' ? `<br><strong>${el('yearInService').value === '1' ? '年目が上限を超えるため「公募」（1年目）にしています。' : ''}</strong>` : '';
+      note.innerHTML = `${dupHtml}<div class="carry-note">前回の任用 <strong>${C.toWarekiShort(b.start)}〜${C.toWarekiShort(b.end)}　${escapeHtml(b.dept || '')}・${escapeHtml(b.title || '')}・${C.KUBUN_LABEL[C.kubunOf(b)]}${C.hoursOf(b) ? `・週${C.hoursOf(b)}時間` : ''}</strong> から、所属・業務内容・勤務時間・報酬などを引き継ぎました。<strong>変わったところだけ直してください。</strong>
+        （${C.RECRUIT_LABEL[el('recruitMethod').value] || ''}・${el('yearInService').value}年目）${over}${gap}
+        <button type="button" class="btn-small" id="carry-undo">引き継ぎを取り消す</button></div>`;
+      document.getElementById('carry-undo').onclick = () => {
+        restoreCarry();
+        AUTO.forEach((k) => { if (mode[k] === 'manual' && !touched.has(k)) mode[k] = 'auto'; });
+        note.innerHTML = '<div class="carry-note muted">引き継ぎを取り消しました。もう一度引き継ぐときは、職員を選び直してください。</div>';
+        refresh();
+      };
+    }
+    const od = document.getElementById('carry-open-dup');
+    if (od) od.onclick = () => { closeModal(); openAppointForm(dup); };
+    refresh();
+  };
+  // 採用方法・開始日を変えたら、引き継いだ年目を合わせる
+  const recalcYear = () => {
+    if (!carried || !carried.base || !canSet('yearInService')) return;
+    const c = C.carryOverAppointment(DATA, el('staffId').value, { start: el('start').value, end: el('end').value, recruitMethod: el('recruitMethod').value }, S);
+    if (c) setVal('yearInService', c.draft.yearInService);
+  };
+
+  /* ---------- 同じ所属・業務内容の任用を参考にする（新規採用のとき） ---------- */
+  const similarBox = document.createElement('div');
+  similarBox.className = 'full';
+  similarBox.id = 'similar-note';
+  document.querySelector('#sec-work .form-sec-body').prepend(similarBox);
+  const updateSimilar = () => {
+    similarBox.innerHTML = '';
+    if (!isNew || (carried && carried.base)) return;
+    const dept = searchKey(el('dept').value);
+    const ttl = searchKey(el('title').value);
+    if (!dept || !ttl) return;
+    const ref = DATA.appointments.filter((a) => a.status !== 'canceled' && a.start && searchKey(a.dept) === dept && searchKey(a.title) === ttl)
+      .sort((a, b) => (a.start < b.start ? 1 : -1))[0];
+    if (!ref) return;
+    const differs = !same(el('kubun').value, C.kubunOf(ref)) || !same(el('weeklyHours').value, ref.weeklyHours) || !same(el('payAmount').value, ref.payAmount);
+    if (!differs) return;
+    similarBox.innerHTML = `<div class="carry-note">同じ所属・業務内容の任用があります：<strong>${escapeHtml(staffName(ref.staffId))}さん（${fyShort(C.fiscalYearOf(ref.start))}年度）　${C.KUBUN_LABEL[C.kubunOf(ref)]}${C.hoursOf(ref) ? `・週${C.hoursOf(ref)}時間` : ''}${ref.payAmount ? `・${Number(ref.payAmount).toLocaleString('ja-JP')}円` : ''}</strong>
+      <button type="button" class="btn-small" id="similar-apply">区分・勤務時間・報酬などをこれに合わせる</button></div>`;
+    document.getElementById('similar-apply').onclick = () => {
+      setVal('kubun', C.kubunOf(ref));
+      ['weeklyHours', 'weeklyDays', 'hoursText', 'annualWorkDays', 'baseAmount', 'payAmount', 'payDay', 'commuteDay', 'bonus', 'leaveGrant'].forEach((k) => setVal(k, ref[k]));
+      if (!el('workplace').value) setVal('workplace', ref.workplace);
+      if (!el('budgetCode').value && ref.budgetCode) { setVal('account', ref.account); setVal('budgetCode', ref.budgetCode); }
+      const av = C.appointmentAutoValues(DATA, rec(), S);
+      ['payAmount', 'payDay', 'commuteDay', 'bonus'].forEach((k) => { mode[k] = el(k).value === '' || (av[k] != null && same(el(k).value, av[k])) ? 'auto' : 'manual'; });
+      rebuildKamoku();
+      refresh();
     };
   };
-  document.getElementById('modal-form').addEventListener('change', refreshJudge);
-  refreshJudge();
-  // 科目はフルタイム・月額パートのみ（日額・時間額パートは選べない）
-  const syncKamoku = () => {
-    const ok = ['full', 'part_monthly'].includes(document.getElementById('f-kubun').value);
-    ['f-kamokuSel', 'f-account', 'f-budgetCode'].forEach((id) => { document.getElementById(id).disabled = !ok; });
-    if (!ok) document.getElementById('f-kamokuSel').value = '';
+
+  /* ---------- 入力のたびに更新 ---------- */
+  const refresh = () => {
+    syncKamoku();
+    syncVisibility();
+    applyAuto();
+    updateSummaries();
+    updateSimilar();
   };
-  document.getElementById('f-kubun').addEventListener('change', syncKamoku);
-  document.getElementById('f-weeklyHours').addEventListener('change', () => setTimeout(syncKamoku));
-  syncKamoku();
-  // 科目を選んだら会計・予算科目（所属が空欄なら所属も）に入れる
-  document.getElementById('f-kamokuSel').addEventListener('change', (e) => {
-    const k = DATA.kamoku.find((x) => x.id === e.target.value);
-    if (!k) return;
-    document.getElementById('f-account').value = k.account || '';
-    document.getElementById('f-budgetCode').value = C.kamokuKey(k);
-    if (!document.getElementById('f-deptCode').value) document.getElementById('f-deptCode').value = k.deptCode || '';
-    if (!document.getElementById('f-dept').value) document.getElementById('f-dept').value = k.dept || '';
+  const formEl = document.getElementById('modal-form');
+  const keyOf = (t) => (t && t.id && t.id.startsWith('f-') ? t.id.slice(2).replace(/-q$/, '') : '');
+  let timer = null;
+  formEl.addEventListener('input', (e) => {
+    const k = keyOf(e.target);
+    if (!k || k === 'staffId') return;
+    touched.add(k);
+    if (AUTO.includes(k)) mode[k] = 'manual';
+    clearTimeout(timer);
+    timer = setTimeout(refresh, 300);
   });
-  // 勤務時間38.75ならフルに合わせる
-  const hoursEl = document.getElementById('f-weeklyHours');
-  hoursEl.addEventListener('change', () => {
-    const h = Number(hoursEl.value);
-    const k = document.getElementById('f-kubun');
-    if (h > 0 && h === Number(DATA.settings.fullTimeWeeklyHours)) k.value = 'full';
-    else if (h > 0 && k.value === 'full') k.value = 'part_monthly';
-    refreshJudge();
+  formEl.addEventListener('change', (e) => {
+    if (/-q$/.test(e.target.id || '')) return; // 職員の検索欄（選んだときは hidden の change で処理）
+    const k = keyOf(e.target);
+    clearTimeout(timer);
+    if (k === 'staffId') { doCarry(); return; }
+    if (k === 'start') {
+      const st = el('start').value;
+      const en = el('end').value;
+      // 終了日は開始日の年度末に合わせる（手で変えていない場合、または年度が合わない場合）
+      if (st && (!touched.has('end') || !en || en < st || C.fiscalYearOf(en) !== C.fiscalYearOf(st))) setVal('end', C.fiscalYearEnd(C.fiscalYearOf(st)));
+      recalcYear();
+      rebuildKamoku();
+    }
+    if (k === 'recruitMethod') recalcYear();
+    if (k === 'deptCode') {
+      const name = sugg.deptByCode.get(el('deptCode').value.trim());
+      if (name && (!el('dept').value || !touched.has('dept'))) setVal('dept', name);
+    }
+    if (k === 'dept') {
+      const code = sugg.codeByDept.get(el('dept').value.trim());
+      if (code && !el('deptCode').value) setVal('deptCode', code);
+    }
+    if (k === 'deptCode' || k === 'dept') {
+      setList('title', sugg.titlesFor(el('dept').value.trim()));
+      setList('workplace', sugg.placesFor(el('dept').value.trim()));
+      rebuildKamoku();
+    }
+    if (k === 'weeklyHours') {
+      // 勤務時間がフルタイムの時間ならフルに、フル以外の時間ならパート(月額)に合わせる
+      const h = Number(el('weeklyHours').value);
+      if (h > 0 && h === Number(S.fullTimeWeeklyHours)) setVal('kubun', 'full');
+      else if (h > 0 && el('kubun').value === 'full') setVal('kubun', 'part_monthly');
+    }
+    if (k === 'kamokuSel') {
+      const km = DATA.kamoku.find((x) => x.id === el('kamokuSel').value);
+      if (km) {
+        setVal('account', km.account || '');
+        setVal('budgetCode', C.kamokuKey(km));
+        if (!el('deptCode').value) setVal('deptCode', km.deptCode || '');
+        if (!el('dept').value) setVal('dept', km.dept || '');
+      }
+    }
+    refresh();
   });
+  formEl.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-auto-reset]');
+    if (!b) return;
+    mode[b.dataset.autoReset] = 'auto';
+    touched.delete(b.dataset.autoReset);
+    refresh();
+  });
+
+  if (isNew && el('staffId').value) doCarry();
+  else refresh();
+  // 新規は職員の検索欄から入力を始める（職員が決まっていれば所属から）
+  setTimeout(() => {
+    const first = isNew && !el('staffId').value ? document.getElementById('f-staffId-q') : null;
+    if (first) first.focus();
+  }, 0);
+  return { staffField };
 }
 function openRenewForm(appt) {
   openForm(`任期の更新：${staffName(appt.staffId)}`, [
@@ -2232,12 +2641,13 @@ function renderReappoint() {
       <td><input type="checkbox" data-plan-id="${p.draft.id}" checked></td>
       <td>${nameLink(p.staffId)}</td><td>${escapeHtml(p.base.dept)}</td><td>${escapeHtml(p.base.title)}</td><td>${C.KUBUN_LABEL[C.kubunOf(p.base)]}</td>
       <td>${p.draft.yearInService}年目</td><td>${escapeHtml((ev(p) && ev(p).overall) || '—')}</td><td>可</td><td>希望する</td>
-      <td><span class="badge warn">未登録</span></td><td><small class="muted">${p.reasons.map(escapeHtml).join('<br>')}</small></td></tr>`)
+      <td><span class="badge warn">未登録</span></td><td><small class="muted">${p.reasons.map(escapeHtml).join('<br>')}</small>
+        <button class="btn-small" data-plan-open="${p.draft.id}" title="引き継いだ内容をフォームで確認・修正してから登録します">内容を見て登録</button></td></tr>`)
       .concat(registered.map((a) => {
         const e = C.evaluationFor(DATA, a.staffId, fy);
         return `<tr><td></td><td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}</td><td>${escapeHtml(a.title)}</td><td>${C.KUBUN_LABEL[C.kubunOf(a)]}</td>
           <td>${C.yearInServiceOf(DATA, a)}年目</td><td>${escapeHtml((e && e.overall) || '—')}</td><td>${{ yes: '可', hold: '要検討', no: '不可' }[e && e.recommend] || '—'}</td>
-          <td>${C.WISH_LABEL[(e && e.wish) || '']}</td><td><span class="badge ok">登録済み</span></td><td>${a.ukagai ? '' : '<small class="muted">任用伺い未受理</small>'}</td></tr>`;
+          <td>${C.WISH_LABEL[(e && e.wish) || '']}</td><td><span class="badge ok">登録済み</span></td><td>${reappointCheckHtml(a)}</td></tr>`;
       })),
     '再度の任用の対象はいません。「年目・任用意向」で可否と本人の希望を入力してください。',
   );
@@ -2247,6 +2657,21 @@ function renderReappoint() {
       <td>${p.draft.yearInService}年目${p.overLimit ? ' <span class="badge warn">公募</span>' : ''}</td><td><small>${p.reasons.map(escapeHtml).join('<br>')}</small></td></tr>`),
     '対象外・確認が必要な職員はいません。',
   );
+  bindReappointButtons();
+}
+/** 登録済みの再度の任用：要確認の件数と編集ボタン */
+function reappointCheckHtml(a) {
+  const issues = C.validateAppointment(a, DATA, DATA.settings).filter((i) => i.level === 'error' || i.level === 'warn');
+  return `${issues.length ? `<span class="badge warn" title="${escapeHtml(issues.map((i) => i.msg).join('\n'))}">要確認 ${issues.length}</span> ` : ''}${a.ukagai ? '' : '<small class="muted">任用伺い未受理</small> '}<button class="btn-small" data-reappoint-edit="${a.id}">編集</button>`;
+}
+function bindReappointButtons() {
+  document.querySelectorAll('#reappoint-list [data-plan-open]').forEach((b) => (b.onclick = () => {
+    const p = reappointPlans.find((x) => x.draft.id === b.dataset.planOpen);
+    if (!p) return;
+    const { id, renewals, status, ...draft } = p.draft;
+    openAppointForm(null, draft);
+  }));
+  document.querySelectorAll('#reappoint-list [data-reappoint-edit]').forEach((b) => (b.onclick = () => openAppointForm(DATA.appointments.find((a) => a.id === b.dataset.reappointEdit))));
 }
 function registerReappoint() {
   const ids = [...document.querySelectorAll('[data-plan-id]:checked')].map((c) => c.dataset.planId);
@@ -2257,7 +2682,8 @@ function registerReappoint() {
   for (const p of picked) DATA.appointments.push(p.draft);
   saveData();
   initFiscalYearPicker();
-  showToast(`${picked.length}人を${C.fyLabel(nextFy)}に登録しました。`);
+  const needCheck = picked.filter((p) => C.validateAppointment(p.draft, DATA, DATA.settings).some((i) => i.level === 'error' || i.level === 'warn')).length;
+  showToast(`${picked.length}人を${C.fyLabel(nextFy)}に登録しました。${needCheck ? `要確認が${needCheck}人あります（一覧の「編集」で確認）。` : ''}`);
 }
 function exportReappoint() {
   const fy = currentFy();
@@ -2888,6 +3314,7 @@ function init() {
 
   document.getElementById('btn-appoint-add').onclick = () => openAppointForm(null);
   document.getElementById('btn-appoint-import').onclick = () => openInlineImport('appoint');
+  document.getElementById('btn-appoint-next').onclick = () => window.activateTab('reappoint');
   ['appoint-search', 'appoint-status-filter', 'appoint-issue-only'].forEach((id) => {
     document.getElementById(id).addEventListener('input', renderAppointments);
     document.getElementById(id).addEventListener('change', renderAppointments);
