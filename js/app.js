@@ -489,7 +489,9 @@ function renderBackupBanner() {
   const hasData = DATA.staff.length || DATA.appointments.length || DATA.exams.length;
   const last = DATA.lastBackupAt;
   const lastText = last ? new Date(last).toLocaleString('ja-JP') : 'まだ保存していません';
-  status.textContent = `前回のバックアップ：${lastText}`;
+  status.textContent = `前回のバックアップ：${lastText}${last && DATA.lastBackupFile ? `（${DATA.lastBackupFile}）` : ''}`;
+  const hb = document.getElementById('btn-header-backup');
+  if (hb) hb.title = `バックアップを保存（Ctrl＋S）\n前回：${lastText}`;
   const days = last ? (Date.now() - new Date(last).getTime()) / 86400000 : Infinity;
   const limit = Number(DATA.settings.backupReminderDays) || 7;
   if (hasData && days > limit) {
@@ -2365,12 +2367,142 @@ function saveSettings() {
   saveData();
   showToast('設定を保存しました。');
 }
-function doBackup() {
-  DATA.lastBackupAt = new Date().toISOString();
-  const blob = new Blob([JSON.stringify(DATA, null, 2)], { type: 'application/json' });
-  downloadBlob(`会計年度任用職員_バックアップ_${stamp()}.json`, blob);
-  saveData();
-  showToast('バックアップを保存しました。共有フォルダ等に保管してください。');
+/* ------------------------------------------------------------
+ * バックアップ：保存先フォルダを一度選んでおけば、ボタンを押すだけでそのフォルダに保存する。
+ * （Edge・Chrome のフォルダへの書き込み機能を使う。使えない環境では、これまでどおりダウンロードとして保存）
+ * 選んだフォルダはこのブラウザ内（IndexedDB）に覚えておく。フォルダの中身は外部に送らない。
+ * ------------------------------------------------------------ */
+const BACKUP_DB = 'kaikei_ninyo_backup';
+const canUseBackupFolder = () => typeof window.showDirectoryPicker === 'function';
+function backupDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(BACKUP_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function backupKv(key, value) {
+  const db = await backupDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', value === undefined ? 'readonly' : 'readwrite');
+    const st = tx.objectStore('kv');
+    const req = value === undefined ? st.get(key) : value === null ? st.delete(key) : st.put(value, key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function getBackupFolder() {
+  try { return (await backupKv('folder')) || null; } catch (e) { return null; }
+}
+/** 保存先フォルダを選ぶ（選んだフォルダを返す。やめたら null） */
+async function chooseBackupFolder() {
+  if (!canUseBackupFolder()) {
+    alert('このブラウザでは保存先フォルダを選べません（Edge・Chrome で開いてください）。バックアップはダウンロードとして保存します。');
+    return null;
+  }
+  try {
+    const dir = await window.showDirectoryPicker({ id: 'kaikei-backup', mode: 'readwrite' });
+    await backupKv('folder', dir);
+    showToast(`バックアップの保存先を「${dir.name}」にしました。`);
+    renderBackupFolder();
+    return dir;
+  } catch (e) {
+    if (e && e.name === 'AbortError') return null;
+    alert(`保存先フォルダを設定できませんでした：${e.message}\n（端末の設定でフォルダへの書き込みが制限されている場合があります。バックアップはダウンロードとして保存します）`);
+    return null;
+  }
+}
+async function clearBackupFolder() {
+  try { await backupKv('folder', null); } catch (e) { /* 何もしない */ }
+  renderBackupFolder();
+  showToast('保存先フォルダの設定を解除しました（バックアップはダウンロードとして保存します）。');
+}
+/** フォルダへの書き込みの許可（ボタンを押したときだけ確認が出る） */
+async function folderPermission(dir) {
+  const opt = { mode: 'readwrite' };
+  if ((await dir.queryPermission(opt)) === 'granted') return true;
+  return (await dir.requestPermission(opt)) === 'granted';
+}
+function backupFileName() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `会計年度任用職員_バックアップ_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.json`;
+}
+let backupBusy = false;
+async function doBackup() {
+  if (backupBusy) return;
+  backupBusy = true;
+  try {
+    const name = backupFileName();
+    const json = () => JSON.stringify({ ...DATA, lastBackupAt: new Date().toISOString() }, null, 2);
+    let dir = canUseBackupFolder() ? await getBackupFolder() : null;
+    if (canUseBackupFolder() && !dir && !(await backupKv('asked').catch(() => true))) {
+      // この端末で初めてのときは保存先フォルダを選んでもらう（やめた場合はダウンロード）
+      await backupKv('asked', true).catch(() => {});
+      if (confirm('バックアップの保存先フォルダを選びます（例：共有フォルダの「バックアップ」フォルダ）。\n一度選べば、次からはボタンを押すだけでそのフォルダに保存されます。\n\n［キャンセル］を押すと、今回はダウンロードフォルダに保存します。')) dir = await chooseBackupFolder();
+    }
+    if (dir) {
+      try {
+        if (!(await folderPermission(dir))) throw new Error('フォルダへの書き込みが許可されませんでした');
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(json());
+        await w.close();
+        DATA.lastBackupAt = new Date().toISOString();
+        DATA.lastBackupFile = `${dir.name}\\${name}`;
+        saveData();
+        showToast(`バックアップを保存しました：「${dir.name}」フォルダ／${name}`);
+        return;
+      } catch (e) {
+        alert(`保存先フォルダ「${dir.name}」に保存できませんでした：${e.message}\nフォルダが移動・削除されたか、共有フォルダにつながっていない可能性があります。今回はダウンロードとして保存します（「設定・バックアップ」で保存先を選び直せます）。`);
+      }
+    }
+    DATA.lastBackupAt = new Date().toISOString();
+    DATA.lastBackupFile = `ダウンロード\\${name}`;
+    downloadBlob(name, new Blob([json()], { type: 'application/json' }));
+    saveData();
+    showToast('バックアップをダウンロードしました。共有フォルダ等に保管してください。');
+  } finally {
+    backupBusy = false;
+  }
+}
+/** 保存先フォルダの最新のバックアップから復元する */
+async function restoreFromFolder() {
+  const dir = await getBackupFolder();
+  if (!dir) { alert('保存先フォルダが設定されていません。'); return; }
+  try {
+    if (!(await folderPermission(dir))) throw new Error('フォルダの読み取りが許可されませんでした');
+    let latest = null;
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind === 'file' && /^会計年度任用職員_バックアップ_.*\.json$/.test(name) && (!latest || name > latest.name)) latest = { name, h };
+    }
+    if (!latest) { alert(`「${dir.name}」フォルダにバックアップファイルがありません。`); return; }
+    const file = await latest.h.getFile();
+    if (!confirm(`「${dir.name}」フォルダの最新のバックアップ（${latest.name}）から復元します。`)) return;
+    doRestore(file);
+  } catch (e) {
+    alert(`復元できませんでした：${e.message}`);
+  }
+}
+async function renderBackupFolder() {
+  const box = document.getElementById('backup-folder');
+  if (!box) return;
+  if (!canUseBackupFolder()) {
+    box.innerHTML = '<p class="muted">このブラウザでは保存先フォルダを選べないため、バックアップはダウンロードフォルダに保存されます（Edge・Chrome なら保存先フォルダを選べます）。</p>';
+    return;
+  }
+  const dir = await getBackupFolder();
+  box.innerHTML = dir
+    ? `<p><strong>保存先フォルダ：</strong>「${escapeHtml(dir.name)}」 <small class="muted">（「バックアップを保存」を押すと、このフォルダに日時つきのファイル名で保存します。初回やブラウザを開き直した後は、書き込みの確認が出ることがあります）</small></p>
+       <div class="row-actions"><button class="btn-secondary" id="btn-backup-folder">保存先を変える</button><button class="btn-secondary" id="btn-backup-restore-folder">保存先の最新のバックアップから復元</button><button class="btn-secondary" id="btn-backup-folder-clear">保存先の設定を解除</button></div>`
+    : `<p><strong>保存先フォルダ：</strong>未設定 <small class="muted">（選んでおくと、ボタンを押すだけでそのフォルダに保存されます。未設定のときはダウンロードフォルダに保存）</small></p>
+       <div class="row-actions"><button class="btn-secondary" id="btn-backup-folder">保存先フォルダを選ぶ</button></div>`;
+  document.getElementById('btn-backup-folder').onclick = async () => { await chooseBackupFolder(); renderBackupFolder(); };
+  const rf = document.getElementById('btn-backup-restore-folder');
+  if (rf) rf.onclick = restoreFromFolder;
+  const cl = document.getElementById('btn-backup-folder-clear');
+  if (cl) cl.onclick = async () => { await clearBackupFolder(); renderBackupFolder(); };
 }
 function doRestore(file) {
   const reader = new FileReader();
@@ -3371,6 +3503,12 @@ function init() {
   document.getElementById('btn-import-template').onclick = downloadImportTemplate;
 
   document.getElementById('btn-backup').onclick = doBackup;
+  document.getElementById('btn-header-backup').onclick = doBackup;
+  renderBackupFolder();
+  // Ctrl＋S でバックアップ（ブラウザの「名前を付けて保存」の代わり）
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); doBackup(); }
+  });
   document.getElementById('restore-file').onchange = (e) => { if (e.target.files[0]) doRestore(e.target.files[0]); e.target.value = ''; };
   document.getElementById('btn-export-all').onclick = exportAll;
   document.getElementById('btn-settings-save').onclick = saveSettings;

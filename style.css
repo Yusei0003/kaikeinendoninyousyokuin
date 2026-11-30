@@ -682,3 +682,5 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
   .modal-actions { flex-wrap: wrap; justify-content: stretch; }
   .modal-actions button { flex: 1 1 auto; }
 }
+.header-backup { white-space: nowrap; align-self: flex-start; }
+.header-row > div:first-child { flex: 1 1 420px; min-width: 0; }

@@ -14,6 +14,7 @@
       <h1>会計年度任用職員 一元管理</h1>
       <p class="subtitle">任用・人事評価・採用試験をまとめて管理します。データはこの端末のブラウザ内に保存され、外部とは通信しません（LGWAN端末でそのまま使えます）。</p>
     </div>
+    <button class="btn-secondary header-backup" id="btn-header-backup" title="バックアップを保存（Ctrl＋S）">💾 バックアップ</button>
     <select id="global-fy" class="hidden" aria-label="対象年度"></select>
   </div>
   <div class="fy-bar"><span class="fy-bar-label">対象年度</span><div id="fy-chips" class="fy-chips"></div></div>
@@ -357,10 +358,11 @@
   <section id="panel-settings" class="tab-panel">
     <div class="card">
       <h2>バックアップ</h2>
-      <p class="hint">データはこのブラウザの中だけに保存されています。ブラウザの閲覧データを削除したり端末を入れ替えたりすると消えるため、<strong>定期的にバックアップファイルを共有フォルダ等に保存</strong>してください。別の端末や後任者へは、このファイルを「復元」すればそのまま引き継げます。</p>
+      <p class="hint">データはこのブラウザの中だけに保存されています。ブラウザの閲覧データを削除したり端末を入れ替えたりすると消えるため、<strong>定期的にバックアップファイルを共有フォルダ等に保存</strong>してください。保存先フォルダを一度選んでおけば、画面右上の「💾 バックアップ」（またはCtrl＋S）を押すだけでそのフォルダに保存されます。別の端末や後任者へは、このファイルを「復元」すればそのまま引き継げます。</p>
       <p id="backup-status" class="muted"></p>
+      <div id="backup-folder"></div>
       <div class="row-actions">
-        <button class="btn-primary" id="btn-backup">バックアップを保存（.json）</button>
+        <button class="btn-primary" id="btn-backup">バックアップを保存（Ctrl＋S）</button>
         <label class="btn-secondary file-btn">バックアップから復元<input type="file" id="restore-file" accept=".json" hidden></label>
         <button class="btn-secondary" id="btn-export-all">全データをExcelに書き出す</button>
       </div>
