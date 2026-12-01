@@ -1002,6 +1002,9 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
             <td>所属、款項目コード（または款項目表示）、款項目名</td>
             <td>ID、所属、所属名、財務（＋右隣の名称）、会計、会計名、サブ所属、サブ会計、サブ科目、実調部門cd、実調部門名、定員部門cd、定員部門名（最後の見出しのない列「変・複」は読まない）</td>
             <td>取込時に選んだ年度の科目一覧（科目管理タブ）。任用の予算科目と突き合わせて任用一覧の「科目」欄に表示</td></tr>
+          <tr><td><strong>給料表（給与改定）</strong><br><small>給与改定のとき・初めて使うとき</small></td><td>人事システムの給料表</td>
+            <td>級、号俸、給料月額（表名は「表」の右隣の列）</td><td>表（コード）。見出しのない列・「変・複」は読まない</td>
+            <td>適用日つきの給料表（設定・バックアップタブ）。任用の表・級・号から基礎額を出し、改定時は適用日以後の任用の基礎額・給料・報酬額を新しい額にする</td></tr>
           <tr><td>職員台帳・任用・人事評価（汎用）</td><td>任意のExcel</td><td>「取込用のひな形」を参照</td><td></td><td>それぞれの台帳</td></tr>
         </tbody></table></div>
       <p class="hint"><strong>初めて使うとき</strong>は、①過去の任用一覧（古い年度から）→ ②職員名簿 → ③任用（人事システム）→ ④年数確認データ の順がおすすめです（どの順でも職員番号・氏名で照合されます）。</p>
@@ -1014,6 +1017,7 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
             <option value="jinjiNinyo">任用（人事システム：ﾆ 任用の検索結果）</option>
             <option value="nensu">年数確認データ（3年周期の何年目か）</option>
             <option value="kamoku">科目（会計・款項目 アップロード）</option>
+            <option value="kyuryo">給料表（給与改定）</option>
             <option value="staff">職員台帳</option>
             <option value="appointments">任用（任期・所属・報酬など）</option>
             <option value="evaluations">人事評価</option>
@@ -1062,6 +1066,14 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
       </div>
     </div>
     <div class="card">
+      <div class="card-header-row">
+        <h2>給料表（給与改定）</h2>
+        <div class="row-actions"><label class="btn-primary file-btn">給料表をExcelから取込<input type="file" id="salary-file" accept=".xlsx,.xls,.csv,.txt,.tsv" hidden></label></div>
+      </div>
+      <p class="hint">人事システムの給料表（表・級・号俸・給料月額）を<strong>適用日つき</strong>で取り込みます。任用に「表・級・号」を登録しておくと、基礎額は給料表から入ります。人事院勧告に伴う給与改定の給料表を取り込むと、<strong>適用日以後の任用の基礎額と給料・報酬額が新しい額になります</strong>（取り込む前に変わる任用と差額を確認できます）。表・級・号が未登録の任用は、基礎額から級号を当てはめます。</p>
+      <div id="salary-list"></div>
+    </div>
+    <div class="card">
       <h2>判定に使う設定</h2>
       <form id="settings-form" class="grid-form"></form>
       <button class="btn-primary" id="btn-settings-save">設定を保存</button>
@@ -1085,6 +1097,7 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
         <li><strong>年目・任用意向</strong>：職員ごとに3年周期の何年目か・公募年度・勤続を確認し、再度の任用の可否と本人の希望をその場で選んで入力します（1月の再度の任用に関する通知の準備）。</li>
         <li><strong>公募職種</strong>：残らない職員・3年目の職員の職と、任用希望調査で出た新規・増員の職を整理し、公募する職種と人数をまとめます。まとめ表から採用試験を作成できます（11月の公募職種の決定）。</li>
         <li><strong>再度の任用</strong>：可否が「可」・本人が「希望する」・4年目にならない職員の一覧です。チェックして翌年度に登録すると、前年度の条件を引き継いだ任用がまとめてできます。社会保険・雇保／退手・切替時期・年休などは翌年度の判定で入ります。1人ずつ確かめたいときは「内容を見て登録」、登録後は「編集」で直せます（任用一覧の「翌年度の任用をまとめて作成」からも開けます）（3月の任用一覧の作成）。</li>
+        <li><strong>給与改定</strong>：「設定・バックアップ」の「給料表（給与改定）」で、人事システムの給料表を適用日つきで取り込みます。任用に給料表・級・号を登録しておくと基礎額が給料表から入り、改定後の給料表を取り込むと、適用日以後の任用の基礎額・給料・報酬額が新しい額になります（取込前に変わる任用と差額を確認できます）。</li>
         <li><strong>退職・残留</strong>：翌年度に残る人・残らない人を一覧で確認し、任期満了・自己都合などの退職と退職手続きの進み具合を記録します。</li>
         <li><strong>人事評価・採用試験</strong>：評語の入力、試験・選考の得点入力と合格者の任用登録を行います。</li>
         <li><strong>バックアップ</strong>：作業の終わりに「設定・バックアップ」から保存してください。前回から一定日数が経過すると画面上部に警告が出ます。</li>
@@ -1295,6 +1308,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       applicants: [],
       recruitPositions: [],
       kamoku: [],
+      salaryTables: [],
       recruitDecisions: {},
       legalTexts: {},
       yearEnd: {},
@@ -1309,7 +1323,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     if (!raw || typeof raw !== 'object') return base;
     const out = { ...base, ...raw };
     if (!raw.recruitDecisions || typeof raw.recruitDecisions !== 'object') out.recruitDecisions = {};
-    for (const k of ['staff', 'appointments', 'evaluations', 'exams', 'applicants', 'recruitPositions', 'kamoku']) {
+    for (const k of ['staff', 'appointments', 'evaluations', 'exams', 'applicants', 'recruitPositions', 'kamoku', 'salaryTables']) {
       if (!Array.isArray(out[k])) out[k] = [];
     }
     // 会計年度任用職員以外（区分名が入っていて別の区分）の職員は扱わない
@@ -1945,6 +1959,15 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       }
     }
 
+    if (hasSalaryRef(appt) && parseISO(appt.start)) {
+      const asOf = salaryAsOf(appt, toISO(new Date()));
+      const amt = salaryAmount(data, appt, asOf);
+      const v = salaryVersionAt(data, asOf);
+      if (v && amt == null) warn(`給料表（${toWarekiShort(v.effective)}適用）に「${salaryRefLabel(appt)}」がありません。表・級・号を確認してください。`);
+      else if (amt != null && amt !== Number(appt.baseAmount)) {
+        warn(`基礎額（${appt.baseAmount === '' || appt.baseAmount == null ? '空欄' : `${Number(appt.baseAmount).toLocaleString('ja-JP')}円`}）が給料表（${toWarekiShort(v.effective)}適用）の${salaryRefLabel(appt)}の額（${amt.toLocaleString('ja-JP')}円）と一致しません。`);
+      }
+    }
     if (!(Number(appt.payAmount) > 0)) {
       warn('給料・報酬額が未入力です。', '【市】陸前高田市会計年度任用職員の給与等に関する条例・規則');
     } else {
@@ -2194,11 +2217,176 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
    * 同一職員に複数の任用がある場合は最も遅く終わるものを基にする。
    */
   /* ------------------------------------------------------------
+   * 給料表（給与改定）
+   * 人事システムの給料表（表・級・号俸・給料月額）を適用日つきで取り込み、
+   * 任用の「表・級・号」から基礎額を出す。給与改定（人事院勧告に伴う改定）の給料表を取り込むと、
+   * 適用日以後の任用の基礎額・給料・報酬額が新しい額になる。
+   * data.salaryTables = [{ id, effective, label, importedAt, rows: [{ code, name, grade, step, amount }] }]
+   * ------------------------------------------------------------ */
+  const salaryKey = (name, grade, step) => `${String(name == null ? '' : name).normalize('NFKC').replace(/\s/g, '')}|${Number(grade)}|${Number(step)}`;
+  function hasSalaryRef(a) {
+    return !!(a && a.salaryTable && Number(a.salaryGrade) >= 0 && a.salaryGrade !== '' && a.salaryGrade != null && Number(a.salaryStep) > 0);
+  }
+  function salaryRefLabel(a) {
+    return hasSalaryRef(a) ? `${a.salaryTable} ${a.salaryGrade}級${a.salaryStep}号` : '';
+  }
+  /** 給料表の行データを読む（見出し：表・級・号俸・給料月額。表名は「表」の右の見出しのない列） */
+  function parseSalaryTable(rows) {
+    let headerRow = -1;
+    let map = {};
+    for (let r = 0; r < Math.min(rows.length, 10); r++) {
+      const hs = (rows[r] || []).map((h) => String(h == null ? '' : h).normalize('NFKC').replace(/\s/g, ''));
+      const gi = hs.indexOf('級');
+      const si = hs.findIndex((h) => h === '号俸' || h === '号給' || h === '号');
+      const ai = hs.findIndex((h) => h === '給料月額' || h === '月額' || h === '金額' || h === '給料');
+      if (gi < 0 || si < 0 || ai < 0) continue;
+      headerRow = r;
+      const ti = hs.findIndex((h) => h === '表' || h === '表コード' || h === '給料表');
+      const ni = hs.findIndex((h) => h === '表名' || h === '給料表名');
+      map = { code: ti, name: ni >= 0 ? ni : (ti >= 0 && hs[ti + 1] === '' ? ti + 1 : -1), grade: gi, step: si, amount: ai };
+      break;
+    }
+    if (headerRow < 0) return { records: [], error: '「級」「号俸」「給料月額」の見出しがある行が見つかりません。給料表のファイルか確認してください。' };
+    const label = rows.slice(0, headerRow).map((r) => (r || []).filter((c) => c != null && c !== '').join(' ')).filter(Boolean).join(' ').trim();
+    const records = [];
+    const seen = new Map();
+    let skipped = 0;
+    for (let r = headerRow + 1; r < rows.length; r++) {
+      const row = rows[r] || [];
+      const num = (i) => (i < 0 ? NaN : Number(String(row[i] == null ? '' : row[i]).normalize('NFKC').replace(/[,円\s]/g, '')));
+      const grade = num(map.grade);
+      const step = num(map.step);
+      const amount = num(map.amount);
+      const code = map.code >= 0 ? String(row[map.code] == null ? '' : row[map.code]).trim() : '';
+      const name = (map.name >= 0 ? String(row[map.name] == null ? '' : row[map.name]).trim() : '') || (code ? `表${code}` : '');
+      if (!name || !Number.isFinite(grade) || !Number.isFinite(step) || !(amount > 0)) { if (row.some((c) => c != null && c !== '')) skipped += 1; continue; }
+      const rec = { code, name, grade, step, amount };
+      const k = salaryKey(name, grade, step);
+      if (seen.has(k)) records[seen.get(k)] = rec; else { seen.set(k, records.length); records.push(rec); }
+    }
+    if (!records.length) return { records: [], error: '給料表の行がありません。' };
+    return { records, label, headerRow, skipped };
+  }
+  /** 表ごとの級と号の範囲（取込確認・表示用） */
+  function salaryTableSummary(rows) {
+    const out = new Map();
+    for (const r of rows) {
+      if (!out.has(r.name)) out.set(r.name, { name: r.name, code: r.code, count: 0, grades: new Map() });
+      const t = out.get(r.name);
+      t.count += 1;
+      const g = t.grades.get(r.grade) || { grade: r.grade, min: Infinity, max: -Infinity, count: 0 };
+      g.min = Math.min(g.min, r.step); g.max = Math.max(g.max, r.step); g.count += 1;
+      t.grades.set(r.grade, g);
+    }
+    return [...out.values()].map((t) => ({ ...t, grades: [...t.grades.values()].sort((a, b) => a.grade - b.grade) }))
+      .sort((a, b) => (Number(a.code) || 999) - (Number(b.code) || 999));
+  }
+  const salaryIndexCache = new WeakMap();
+  function salaryIndex(version) {
+    if (!salaryIndexCache.has(version)) salaryIndexCache.set(version, new Map(version.rows.map((r) => [salaryKey(r.name, r.grade, r.step), r.amount])));
+    return salaryIndexCache.get(version);
+  }
+  /** その日に適用される給料表（適用日がその日以前で最も新しいもの） */
+  function salaryVersionAt(data, iso) {
+    return (data.salaryTables || []).filter((v) => v.effective <= iso).sort((a, b) => (a.effective < b.effective ? 1 : -1))[0] || null;
+  }
+  /** 任用の基礎額を決める基準日：任用期間の中で今日に最も近い日（これからの任用は開始日、終わった任用は終了日） */
+  function salaryAsOf(a, todayISO) {
+    if (!a.start) return todayISO;
+    if (todayISO < a.start) return a.start;
+    if (a.end && todayISO > a.end) return a.end;
+    return todayISO;
+  }
+  /** 表・級・号の給料月額（基準日に適用される給料表から）。見つからなければ null */
+  function salaryAmount(data, ref, iso) {
+    const v = salaryVersionAt(data, iso);
+    if (!v || !hasSalaryRef(ref)) return null;
+    const amt = salaryIndex(v).get(salaryKey(ref.salaryTable, ref.salaryGrade, ref.salaryStep));
+    return amt == null ? null : amt;
+  }
+  /** 給料表の中で、その額になる表・級・号（候補） */
+  function matchSalary(version, amount) {
+    if (!version || !(Number(amount) > 0)) return [];
+    return version.rows.filter((r) => r.amount === Number(amount))
+      .sort((a, b) => (Number(a.code) || 999) - (Number(b.code) || 999) || a.grade - b.grade || a.step - b.step)
+      .map((r) => ({ salaryTable: r.name, salaryGrade: r.grade, salaryStep: r.step }));
+  }
+  /**
+   * 給料表を取り込んだときの影響（取り込む前に確認する）。
+   * 適用日以後に基準日がある任用について：
+   *  - 表・級・号がある任用 → 新しい給料表の額にする
+   *  - 表・級・号がない任用 → これまでの給料表（なければ新しい給料表）から基礎額で級号を当てはめる
+   * 給料・報酬額は、算定式どおりだった任用だけ新しい基礎額で計算し直す（手入力の額は変えずに知らせる）。
+   */
+  function planSalaryRevision(data, version, todayISO, settings) {
+    const others = (data.salaryTables || []).filter((v) => v.effective !== version.effective);
+    const before = { ...data, salaryTables: others };
+    const after = { ...data, salaryTables: others.concat([version]) };
+    const changes = []; const assigned = []; const ambiguous = []; const unmatched = []; const unchanged = [];
+    for (const a of data.appointments) {
+      if (a.status === 'canceled' || !a.start) continue;
+      const asOf = salaryAsOf(a, todayISO);
+      if (asOf < version.effective) continue;
+      if (salaryVersionAt(after, asOf) !== version) continue; // さらに新しい給料表が適用される任用
+      let ref = hasSalaryRef(a) ? { salaryTable: a.salaryTable, salaryGrade: a.salaryGrade, salaryStep: a.salaryStep } : null;
+      let cands = [];
+      if (!ref) {
+        if (!(Number(a.baseAmount) > 0)) continue;
+        cands = matchSalary(salaryVersionAt(before, asOf) || version, a.baseAmount);
+        if (!cands.length) { unmatched.push({ appt: a, reason: `基礎額 ${Number(a.baseAmount).toLocaleString('ja-JP')}円が給料表にありません` }); continue; }
+        if (cands.length > 1) { ambiguous.push({ appt: a, cands }); continue; }
+        ref = cands[0];
+        assigned.push({ appt: a, ref });
+      }
+      const item = salaryChange(after, a, ref, asOf, settings);
+      if (item.newBase == null) { unmatched.push({ appt: a, reason: `${salaryRefLabel(ref)}が新しい給料表にありません` }); continue; }
+      if (item.newBase !== Number(a.baseAmount) || (item.newPay != null && item.newPay !== Number(a.payAmount) && !item.payManual)) changes.push(item);
+      else unchanged.push(item);
+    }
+    return { changes, assigned, ambiguous, unmatched, unchanged };
+  }
+  function salaryChange(data, a, ref, asOf, settings) {
+    const newBase = salaryAmount(data, ref, asOf);
+    const oldBase = Number(a.baseAmount) > 0 ? Number(a.baseAmount) : null;
+    const oldCalc = calcPay(a, settings);
+    const oldPay = Number(a.payAmount) > 0 ? Number(a.payAmount) : null;
+    const payManual = oldPay != null && oldCalc != null ? oldPay !== oldCalc : oldPay != null && oldCalc == null;
+    const newPay = newBase == null ? null : calcPay({ ...a, baseAmount: newBase }, settings);
+    return { appt: a, ref, asOf, oldBase, newBase, oldPay, newPay, payManual };
+  }
+  /** 給料表を登録し、確認した内容で任用の基礎額・給料・報酬額を更新する（choices：当てはめを選んだ任用 { apptId: ref|null }） */
+  function applySalaryRevision(data, version, todayISO, settings, choices = {}) {
+    data.salaryTables = (data.salaryTables || []).filter((v) => v.effective !== version.effective).concat([version])
+      .sort((a, b) => (a.effective < b.effective ? -1 : 1));
+    const plan = planSalaryRevision(data, version, todayISO, settings);
+    // 当てはめを選び直した任用（null＝当てはめない）
+    const assignedIds = new Set(plan.assigned.map((x) => x.appt.id));
+    const overridden = plan.assigned.filter((x) => choices[x.appt.id] !== undefined);
+    const picked = plan.ambiguous.filter((x) => choices[x.appt.id]).map((x) => ({ appt: x.appt, ref: choices[x.appt.id] }))
+      .concat(overridden.filter((x) => choices[x.appt.id]).map((x) => ({ appt: x.appt, ref: choices[x.appt.id] })));
+    const items = plan.changes.concat(plan.unchanged).filter((x) => !(assignedIds.has(x.appt.id) && choices[x.appt.id] !== undefined))
+      .concat(picked.map((x) => salaryChange(data, x.appt, x.ref, salaryAsOf(x.appt, todayISO), settings)).filter((x) => x.newBase != null));
+    const at = new Date().toISOString();
+    let changed = 0;
+    for (const it of items) {
+      const a = it.appt;
+      Object.assign(a, { salaryTable: it.ref.salaryTable, salaryGrade: it.ref.salaryGrade, salaryStep: it.ref.salaryStep });
+      const payChange = !it.payManual && it.newPay != null && it.newPay !== Number(a.payAmount);
+      if (it.newBase === Number(a.baseAmount) && !payChange) continue;
+      a.payHistory = (a.payHistory || []).concat([{ effective: version.effective, label: version.label || '', oldBase: it.oldBase, newBase: it.newBase, oldPay: it.oldPay, newPay: payChange ? it.newPay : it.oldPay, at }]);
+      a.baseAmount = it.newBase;
+      if (payChange) a.payAmount = it.newPay;
+      changed += 1;
+    }
+    return { plan, changed, assignedCount: plan.assigned.length - overridden.length + picked.length };
+  }
+
+  /* ------------------------------------------------------------
    * 任用の入力を楽にする：前回の任用の引き継ぎ・判定値の自動入力
    * ------------------------------------------------------------ */
   // 前回の任用から引き継ぐ項目（年度ごとに確認する伺い・保険・切替時期・備考などは引き継がない）
   const CARRY_FIELDS = ['deptCode', 'dept', 'workplace', 'title', 'account', 'budgetCode', 'type', 'payType', 'weeklyHours', 'hoursText',
-    'weeklyDays', 'annualWorkDays', 'baseAmount', 'payAmount', 'payDay', 'bonus', 'commuteDay', 'leaveGrant', 'serviceStart', 'fullTimeStart'];
+    'weeklyDays', 'annualWorkDays', 'salaryTable', 'salaryGrade', 'salaryStep', 'baseAmount', 'payAmount', 'payDay', 'bonus', 'commuteDay', 'leaveGrant', 'serviceStart', 'fullTimeStart'];
   /** 判定で決まる項目（任用の入力欄に自動で入れる） */
   const AUTO_FIELDS = ['payAmount', 'payDay', 'commuteDay', 'bonus', 'annualLeave', 'socialIns', 'empIns', 'kyosaiSwitch', 'taishuSwitch'];
   /** 職員の直近の任用（取消を除く）。beforeISO を渡すと、その日より前に始まった任用に限る */
@@ -2206,6 +2394,15 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return data.appointments
       .filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && a.id !== excludeId && (!beforeISO || a.start < beforeISO))
       .sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0))[0] || null;
+  }
+  /** 給料表の表・級・号があれば、新しい任用の開始日に適用される給料表の額にする（給与改定の反映）。報酬額は算定式どおりだった場合だけ計算し直す */
+  function refreshBaseFromTable(data, draft, base, start, settings) {
+    if (!hasSalaryRef(draft)) return;
+    const amt = salaryAmount(data, draft, start);
+    if (amt == null || amt === Number(draft.baseAmount)) return;
+    const wasCalc = calcPay(base, settings) === Number(base.payAmount);
+    draft.baseAmount = amt;
+    if (wasCalc) { const p = calcPay(draft, settings); if (p != null) draft.payAmount = p; }
   }
   /**
    * 前回の任用を引き継いだ任用案を作る。
@@ -2231,6 +2428,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     if (method === 'public') year = 1;
     draft.recruitMethod = method;
     draft.yearInService = year;
+    refreshBaseFromTable(data, draft, base, start, settings);
     const gapDays = base.end ? diffDays(base.end, start) : null;
     return { base, draft, continuous: gapDays === 1, gapDays, overLimit };
   }
@@ -2293,6 +2491,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         for (const f of CARRY_FIELDS) if (base[f] !== undefined && base[f] !== null && base[f] !== '') draft[f] = base[f]; else delete draft[f];
         if (draft.leaveGrant === 'none') delete draft.leaveGrant;
         draft.yearInService = yearInServiceOf(data, base) + 1;
+        refreshBaseFromTable(data, draft, base, draft.start, settings);
       }
       fillAutoValues(data, draft, settings);
       const reasons = [];
@@ -3422,6 +3621,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     holidaysOf, isHoliday, isWorkableDay, workableDays, requiredDays, monthRequirement, retirementDate, qualifyingStart, exceedDate,
     fullTimeSwitchDates, switchNoticeFrom, switchAlerts, SWITCH_LABEL, suggestSocialIns, suggestEmpIns, healthCheckRequired, serviceStartOf, continuousServiceYears, annualLeaveDays, annualLeaveInfo, LEAVE_GRANT_LABEL,
     parsePeriod, toWarekiShort, parseNinyoIchiran, ninyoIchiranRows,
+    hasSalaryRef, salaryRefLabel, parseSalaryTable, salaryTableSummary, salaryVersionAt, salaryAsOf, salaryAmount, matchSalary, planSalaryRevision, applySalaryRevision,
     CARRY_FIELDS, AUTO_FIELDS, previousAppointment, carryOverAppointment, appointmentAutoValues, fillAutoValues,
     parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, hasAppointmentOn,
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
@@ -4222,7 +4422,10 @@ function appointFields(fy, values, sugg, { isNew, onNewStaff } = {}) {
     { type: 'heading', label: '勤務時間・報酬', section: 'fixed', id: 'work' },
     { key: 'kubun', label: '区分', type: 'select', options: KUBUN_OPTIONS },
     { key: 'weeklyHours', label: '勤務時間/週（時間）', type: 'number', step: '0.25', hint: `フルは${DATA.settings.fullTimeWeeklyHours}時間（入れるとフルに合わせます）` },
-    { key: 'baseAmount', label: '基礎額（円）', type: 'number', hint: '給料・報酬額の算定に使います（月額パートは基礎額×週時間÷フルの時間）' },
+    { key: 'salaryTable', label: '給料表', type: 'select', options: [['', '（使わない）'], ...[...new Set(salaryTableNames().concat(values.salaryTable ? [values.salaryTable] : []))].map((n) => [n, n])] },
+    { key: 'salaryGrade', label: '級', type: 'number' },
+    { key: 'salaryStep', label: '号', type: 'number', dynHint: true },
+    { key: 'baseAmount', label: '基礎額（円）', type: 'number', dynHint: true, hint: '給料・報酬額の算定に使います（月額パートは基礎額×週時間÷フルの時間）' },
     { key: 'payAmount', label: '給料・報酬額（円）', type: 'number', badge: true, dynHint: true },
     { key: 'weeklyDays', label: '1週間の勤務日数', type: 'number', hint: '日額・時間額パートは入力（年休の判定に使用）' },
     { key: 'hoursText', label: '勤務時間の記載（週時間が空欄のとき）', placeholder: '例：随時' },
@@ -4417,6 +4620,36 @@ function openAppointForm(appt, preset = {}, opts = {}) {
     if (!ok) el('kamokuSel').value = '';
   };
   const show = (k, on) => { const w = document.getElementById(`wrap-${k}`); if (w) w.style.display = on ? '' : 'none'; };
+  const hasTables = (DATA.salaryTables || []).length > 0;
+  const syncSalary = () => {
+    const on = hasTables || el('salaryTable').value !== '';
+    ['salaryTable', 'salaryGrade', 'salaryStep'].forEach((k) => show(k, on));
+    const r = rec();
+    const asOf = C.salaryAsOf(r, todayISO());
+    const v = C.salaryVersionAt(DATA, asOf);
+    const amt = C.salaryAmount(DATA, r, asOf);
+    const sh = document.getElementById('hint-salaryStep');
+    const bh = document.getElementById('hint-baseAmount');
+    const baseHint = '給料・報酬額の算定に使います（月額パートは基礎額×週時間÷フルの時間）';
+    if (!C.hasSalaryRef(r)) {
+      sh.textContent = on ? '給料表・級・号を選ぶと、基礎額が給料表から入ります' : '';
+      bh.textContent = hasTables ? `${baseHint}。給料表の額にするときは、給料表・級・号を選んでください` : `${baseHint}。「設定・バックアップ」で給料表を取り込むと、表・級・号から入ります`;
+      return;
+    }
+    if (!v) { sh.textContent = `${C.formatDateJa(asOf)}に適用される給料表がありません`; bh.textContent = baseHint; return; }
+    sh.textContent = amt == null ? `給料表（${C.toWarekiShort(v.effective)}適用）にこの級号はありません` : `給料表（${C.toWarekiShort(v.effective)}適用）：${yen(amt)}`;
+    bh.innerHTML = amt != null && !same(el('baseAmount').value, amt)
+      ? `給料表の額（${escapeHtml(yen(amt))}）と違います <button type="button" class="link-btn" id="base-from-table">給料表の額にする</button>`
+      : escapeHtml(`${baseHint}（給料表から）`);
+    const bt = document.getElementById('base-from-table');
+    if (bt) bt.onclick = () => { setVal('baseAmount', amt); touched.delete('baseAmount'); refresh(); };
+  };
+  // 給料表・級・号を変えたら、基礎額を給料表の額にする
+  const baseFromTable = () => {
+    const r = rec();
+    const amt = C.salaryAmount(DATA, r, C.salaryAsOf(r, todayISO()));
+    if (amt != null) { setVal('baseAmount', amt); touched.delete('baseAmount'); }
+  };
   const syncVisibility = () => {
     const kb = el('kubun').value;
     const dayHour = kb === 'part_daily' || kb === 'part_hourly';
@@ -4571,6 +4804,7 @@ function openAppointForm(appt, preset = {}, opts = {}) {
   const refresh = () => {
     syncKamoku();
     syncVisibility();
+    syncSalary();
     applyAuto();
     updateSummaries();
     updateSimilar();
@@ -4600,6 +4834,7 @@ function openAppointForm(appt, preset = {}, opts = {}) {
       rebuildKamoku();
     }
     if (k === 'recruitMethod') recalcYear();
+    if (k === 'salaryTable' || k === 'salaryGrade' || k === 'salaryStep' || k === 'start') baseFromTable();
     if (k === 'deptCode') {
       const name = sugg.deptByCode.get(el('deptCode').value.trim());
       if (name && (!el('dept').value || !touched.has('dept'))) setVal('dept', name);
@@ -4638,6 +4873,9 @@ function openAppointForm(appt, preset = {}, opts = {}) {
     refresh();
   });
 
+  if (!isNew && (appt.payHistory || []).length) {
+    document.getElementById('carry-note').innerHTML = `<div class="carry-note muted">給与改定の履歴：${appt.payHistory.map((h) => `${C.toWarekiShort(h.effective)}適用 基礎額 ${yen(h.oldBase) || '—'}→${yen(h.newBase)}${h.oldPay !== h.newPay ? `・給料/報酬 ${yen(h.oldPay) || '—'}→${yen(h.newPay)}` : ''}`).join('／')}</div>`;
+  }
   if (isNew && el('staffId').value) doCarry();
   else refresh();
   // 新規は職員の検索欄から入力を始める（職員が決まっていれば所属から）
@@ -4716,7 +4954,7 @@ function renderAppointments() {
       <td>${C.toWarekiShort(a.start)}～${C.toWarekiShort(a.end)}${(a.renewals || []).length ? `<br><small>更新${a.renewals.length}回</small>` : ''}</td>
       <td>${C.hoursOf(a) != null ? C.hoursOf(a) : dash(a.hoursText)}</td>
       <td>${dash(a.annualLeave)}</td>
-      <td class="num">${a.baseAmount ? Number(a.baseAmount).toLocaleString('ja-JP') : dash('')}</td>
+      <td class="num">${a.baseAmount ? Number(a.baseAmount).toLocaleString('ja-JP') : dash('')}${C.hasSalaryRef(a) ? `<br><small class="muted">${a.salaryGrade}級${a.salaryStep}号</small>` : ''}</td>
       <td class="num">${C.PAY_TYPE_LABEL[a.payType] || ''} ${a.payAmount ? Number(a.payAmount).toLocaleString('ja-JP') : ''}</td>
       <td>${dash(a.bonus)}</td>
       <td>${dash(a.socialIns)}${a.kyosaiSwitch ? `<br><small>→共済 ${escapeHtml(a.kyosaiSwitch)}</small>` : ''}</td>
@@ -5100,7 +5338,8 @@ function loadImportWorkbook(wb, fileName, delimiter) {
   if (withData) sel.value = withData;
   const head = (sheetRows(wb.Sheets[sel.value]).slice(0, 10) || []).map((r) => (r || []).map((c) => String(c == null ? '' : c).normalize('NFKC').replace(/\s/g, '')));
   const has = (h) => head.some((r) => r.includes(h));
-  if (has('款項目コード') || has('款項目表示')) setImportKind('kamoku');
+  if (has('級') && (has('号俸') || has('号給')) && (has('給料月額') || has('月額'))) setImportKind('kyuryo');
+  else if (has('款項目コード') || has('款項目表示')) setImportKind('kamoku');
   else if (has('氏名') && has('区分名') && has('採用日')) setImportKind('meibo');
   else if (has('氏名') && has('開始日') && has('終了日')) setImportKind('jinjiNinyo');
   else if (has('氏名') && head.some((r) => r.some((c) => c.includes('任用年数')))) setImportKind('nensu');
@@ -5121,6 +5360,12 @@ function renderImportPreview() {
   if (kind === 'meibo') { renderMeiboPreview(box, ws); return; }
   if (kind === 'jinjiNinyo') { renderJinjiPreview(box, ws); return; }
   if (kind === 'nensu') { renderNensuPreview(box, ws); return; }
+  if (kind === 'kyuryo') {
+    box.innerHTML = `<p class="hint">給料表（表・級・号俸・給料月額）です。適用日を選び、新しい金額になる任用を確認してから取り込みます。</p>
+      <div class="row-actions"><button class="btn-primary" id="btn-import-kyuryo">給料表の取込内容を確認する</button></div>`;
+    impEl('btn-import-kyuryo').onclick = () => openSalaryImport(sheetRows(ws), importState.fileName);
+    return;
+  }
   if (kind === 'kamoku') {
     box.innerHTML = `<p class="hint">科目（会計・款項目）の一覧です。「科目管理」タブで、何年度の科目として取り込むかを選んで取り込みます。</p>
       <div class="row-actions"><button class="btn-primary" id="btn-import-kamoku">科目管理で取込内容を確認する</button></div>`;
@@ -5598,6 +5843,156 @@ function downloadImportTemplate() {
       ['1001', '高田 花子', '令和8年度', 'A', 'B', 'A', '可', '市民課長', '']],
   };
   writeWorkbook(`取込ひな形_${C.IMPORT_SCHEMAS[kind].label}.xlsx`, [{ name: C.IMPORT_SCHEMAS[kind].label, rows: samples[kind] }]);
+}
+
+/* ------------------------------------------------------------
+ * 給料表（給与改定）
+ * ------------------------------------------------------------ */
+function salaryTableNames() {
+  const latest = (DATA.salaryTables || []).slice().sort((a, b) => (a.effective < b.effective ? 1 : -1))[0];
+  return latest ? C.salaryTableSummary(latest.rows).map((t) => t.name) : [];
+}
+function renderSalaryTables() {
+  const box = document.getElementById('salary-list');
+  if (!box) return;
+  const list = (DATA.salaryTables || []).slice().sort((a, b) => (a.effective < b.effective ? 1 : -1));
+  const today = todayISO();
+  const cur = C.salaryVersionAt(DATA, today);
+  const linked = DATA.appointments.filter((a) => a.status !== 'canceled' && C.hasSalaryRef(a)).length;
+  box.innerHTML = tableHtml(['適用日', '名称', '表', '行数', '取込日', ''],
+    list.map((v) => `<tr class="${v === cur ? 'row-pass' : ''}"><td>${C.formatDateJa(v.effective)}${v === cur ? ' <span class="badge ok">現在適用中</span>' : v.effective > today ? ' <span class="badge">これから適用</span>' : ''}</td>
+      <td>${escapeHtml(v.label || '')}</td><td><small>${C.salaryTableSummary(v.rows).map((t) => escapeHtml(t.name)).join('、')}</small></td><td class="num">${v.rows.length}</td>
+      <td>${v.importedAt ? new Date(v.importedAt).toLocaleDateString('ja-JP') : ''}</td>
+      <td><button class="btn-small" data-sal-view="${v.id}">中身を見る</button> <button class="btn-small btn-danger" data-sal-del="${v.id}">削除</button></td></tr>`),
+    'まだ給料表を取り込んでいません。人事システムの給料表（表・級・号俸・給料月額）のExcelを取り込んでください。')
+    + `<p class="muted">表・級・号を登録している任用：${linked}件</p>`;
+  box.querySelectorAll('[data-sal-view]').forEach((b) => (b.onclick = () => viewSalaryTable(list.find((v) => v.id === b.dataset.salView))));
+  box.querySelectorAll('[data-sal-del]').forEach((b) => (b.onclick = () => {
+    const v = list.find((x) => x.id === b.dataset.salDel);
+    if (!confirm(`${C.formatDateJa(v.effective)}適用の給料表を削除します。任用の基礎額は変わりません（表・級・号の登録も残ります）。よろしいですか？`)) return;
+    DATA.salaryTables = DATA.salaryTables.filter((x) => x.id !== v.id);
+    saveData();
+    renderSalaryTables();
+  }));
+}
+function viewSalaryTable(v) {
+  const sum = C.salaryTableSummary(v.rows);
+  openModal(`給料表：${C.formatDateJa(v.effective)}適用${v.label ? `（${v.label}）` : ''}`, `
+    <div class="row-actions"><label>表 <select id="salv-table">${sum.map((t) => `<option>${escapeHtml(t.name)}</option>`).join('')}</select></label>
+      <label>級 <select id="salv-grade"></select></label></div><div id="salv-body"></div>`, { wide: true });
+  const tSel = document.getElementById('salv-table');
+  const gSel = document.getElementById('salv-grade');
+  const draw = () => {
+    const rows = v.rows.filter((r) => r.name === tSel.value && String(r.grade) === gSel.value).sort((a, b) => a.step - b.step);
+    document.getElementById('salv-body').innerHTML = tableHtml(['号', '給料月額'], rows.map((r) => `<tr><td>${r.step}号</td><td class="num">${yen(r.amount)}</td></tr>`));
+  };
+  const grades = () => {
+    const t = sum.find((x) => x.name === tSel.value);
+    gSel.innerHTML = t.grades.map((g) => `<option value="${g.grade}">${g.grade}級（${g.count}号）</option>`).join('');
+    draw();
+  };
+  tSel.onchange = grades;
+  gSel.onchange = draw;
+  grades();
+}
+/** 給料表の取込：適用日を選び、反映される任用（基礎額・給料・報酬額の変更）を確認してから取り込む */
+function openSalaryImport(rows, fileName) {
+  const t = C.parseSalaryTable(rows);
+  if (t.error) { alert(t.error); return; }
+  const today = todayISO();
+  const sum = C.salaryTableSummary(t.records);
+  const defEff = C.fiscalYearStart(C.fiscalYearOf(today));
+  const choices = {};
+  openModal('給料表の取込（給与改定）', `
+    <div class="import-summary">
+      <div><strong>ファイル：</strong>${escapeHtml(fileName || '')}${t.label ? `（${escapeHtml(t.label)}）` : ''}</div>
+      <div><strong>読み込んだ行：</strong>${t.records.length}行（${sum.map((s) => `${escapeHtml(s.name)} ${s.grades.length}級`).join('、')}）${t.skipped ? `／読めない行 ${t.skipped}行` : ''}</div>
+    </div>
+    <div class="grid-form">
+      <label>適用日 <span class="req">必須</span><input type="date" id="sal-eff" value="${defEff}"><small>人事院勧告に伴う給与改定は、通常その年度の4月1日にさかのぼって適用されます（条例の附則で確認してください）。この日以後の任用に新しい額が反映されます。</small></label>
+      <label>名称<input type="text" id="sal-label" value="${escapeHtml(t.label || '')}" placeholder="例：令和8年給与改定"></label>
+    </div>
+    <div id="sal-plan"></div>
+    <div class="row-actions end"><button type="button" class="btn-secondary" id="sal-cancel">キャンセル</button><button type="button" class="btn-primary" id="sal-run">取り込んで新しい金額を反映する</button></div>`, { wide: true });
+  const version = () => ({ id: C.uid('sal'), effective: document.getElementById('sal-eff').value, label: document.getElementById('sal-label').value.trim(), importedAt: new Date().toISOString(), source: fileName || '', rows: t.records });
+  const row = (x) => `<td>${nameLink(x.appt.staffId)}</td><td>${escapeHtml(x.appt.dept)}・${escapeHtml(x.appt.title)}</td><td>${C.KUBUN_LABEL[C.kubunOf(x.appt)]}</td>`;
+  const draw = () => {
+    const v = version();
+    const box = document.getElementById('sal-plan');
+    if (!C.parseISO(v.effective)) { box.innerHTML = '<p class="error-text">適用日を入力してください。</p>'; return; }
+    const same = (DATA.salaryTables || []).find((x) => x.effective === v.effective);
+    const p = C.planSalaryRevision(DATA, v, today, DATA.settings);
+    const firstImport = !(DATA.salaryTables || []).some((x) => x.effective !== v.effective);
+    // 「当てはめない」にした任用は、金額が変わる一覧から外す
+    p.changes = p.changes.filter((x) => choices[x.appt.id] !== null);
+    const diff = (a, b) => (a != null && b != null ? `${b - a >= 0 ? '+' : ''}${(b - a).toLocaleString('ja-JP')}` : '');
+    box.innerHTML = `
+      ${same ? `<p class="warn-text">${C.formatDateJa(v.effective)}適用の給料表はすでにあります。取り込むと置き換えます。</p>` : ''}
+      <h3>新しい金額になる任用（${p.changes.length}件）</h3>
+      ${tableHtml(['氏名', '所属・業務内容', '区分', '表・級・号', '基礎額', '給料・報酬額', '月額の差'],
+        p.changes.map((x) => `<tr>${row(x)}<td>${escapeHtml(C.salaryRefLabel(x.ref))}${p.assigned.some((y) => y.appt === x.appt) ? ' <small class="muted">（基礎額から当てはめ）</small>' : ''}</td>
+          <td class="num">${yen(x.oldBase)} → <strong>${yen(x.newBase)}</strong></td>
+          <td class="num">${x.payManual ? `${yen(x.oldPay)} <small class="warn-text">手入力の額のため変えません（新しい算定額 ${yen(x.newPay)}）</small>` : `${yen(x.oldPay)} → <strong>${yen(x.newPay)}</strong>`}</td>
+          <td class="num">${x.payManual ? '' : diff(x.oldPay, x.newPay)}</td></tr>`),
+        '金額が変わる任用はありません。')}
+      ${p.assigned.length ? `<h3>基礎額から表・級・号を当てはめる任用（${p.assigned.length}件）</h3>
+        <p class="hint">${firstImport ? '<strong>初めての取込のため、今の基礎額と同じ額の級号を、取り込む給料表から探しています。</strong>今の基礎額が改定前の額の場合は、たまたま同じ額の別の号に当てはまることがあります。その場合は、先に<strong>改定前の給料表</strong>（適用日：前回の改定の適用日）を取り込んでから、改定後の給料表を取り込んでください。' : 'これまでの給料表で、今の基礎額と同じ額の級号を当てはめます。'}違う場合は選び直すか「当てはめない」にしてください。</p>
+        ${tableHtml(['氏名', '所属・業務内容', '区分', '基礎額', '表・級・号'], p.assigned.map((x) => `<tr>${row(x)}<td class="num">${yen(x.appt.baseAmount)}</td>
+          <td><select data-sal-assign="${x.appt.id}"><option value="keep">${escapeHtml(C.salaryRefLabel(x.ref))}</option><option value=""${choices[x.appt.id] === null ? ' selected' : ''}>当てはめない</option></select></td></tr>`))}` : ''}
+      ${p.ambiguous.length ? `<h3>級号を選んでください（基礎額が複数の表・級・号に当てはまる：${p.ambiguous.length}件）</h3>
+        ${tableHtml(['氏名', '所属・業務内容', '区分', '基礎額', '表・級・号'], p.ambiguous.map((x) => `<tr>${row(x)}<td class="num">${yen(x.appt.baseAmount)}</td>
+          <td><select data-sal-pick="${x.appt.id}"><option value="">当てはめない</option>${x.cands.map((c, i) => `<option value="${i}"${choices[x.appt.id] && C.salaryRefLabel(choices[x.appt.id]) === C.salaryRefLabel(c) ? ' selected' : ''}>${escapeHtml(C.salaryRefLabel(c))}</option>`).join('')}</select></td></tr>`))}` : ''}
+      ${p.unmatched.length ? `<details><summary>給料表に当てはまらない任用（${p.unmatched.length}件・金額は変えません）</summary>
+        ${tableHtml(['氏名', '所属・業務内容', '区分', '理由'], p.unmatched.map((x) => `<tr>${row(x)}<td><small>${escapeHtml(x.reason)}</small></td></tr>`))}
+        <p class="hint">基礎額が給料表の額でない任用（独自の単価など）は、そのままにします。給料表の額にする場合は、任用の入力画面で表・級・号を選んでください。</p></details>` : ''}
+      ${p.unchanged.length ? `<p class="muted">金額が変わらない任用：${p.unchanged.length}件</p>` : ''}
+      <p class="hint">適用日より前に終わった任用は変えません。適用日をまたぐ任用は、今日時点の額で反映します。変更した任用には「給与改定の履歴」（改定前後の額）を残します。</p>`;
+    box.querySelectorAll('[data-sal-assign]').forEach((s) => (s.onchange = () => {
+      if (s.value === 'keep') delete choices[s.dataset.salAssign]; else choices[s.dataset.salAssign] = null;
+      draw();
+    }));
+    box.querySelectorAll('[data-sal-pick]').forEach((s) => (s.onchange = () => {
+      const x = p.ambiguous.find((y) => y.appt.id === s.dataset.salPick);
+      choices[x.appt.id] = s.value === '' ? null : x.cands[Number(s.value)];
+      draw();
+    }));
+  };
+  document.getElementById('sal-eff').onchange = draw;
+  document.getElementById('sal-cancel').onclick = closeModal;
+  document.getElementById('sal-run').onclick = () => {
+    const v = version();
+    if (!C.parseISO(v.effective)) { draw(); return; }
+    const res = C.applySalaryRevision(DATA, v, today, DATA.settings, choices);
+    saveData();
+    renderSalaryTables();
+    const changed = DATA.appointments.filter((a) => (a.payHistory || []).some((h) => h.at && h.effective === v.effective && h.at >= v.importedAt));
+    document.getElementById('modal-body').innerHTML = `<p class="success-text">給料表（${C.formatDateJa(v.effective)}適用）を取り込み、${res.changed}件の任用を新しい金額にしました。${res.assignedCount ? `${res.assignedCount}件の任用に表・級・号を当てはめました。` : ''}</p>
+      <div class="row-actions end">${changed.length ? '<button type="button" class="btn-secondary" id="sal-export">変更した任用（差額）をExcelに書き出す</button>' : ''}<button type="button" class="btn-primary" id="sal-close">閉じる</button></div>`;
+    document.getElementById('sal-close').onclick = closeModal;
+    const ex = document.getElementById('sal-export');
+    if (ex) ex.onclick = () => exportSalaryChanges(changed, v);
+  };
+  draw();
+}
+function exportSalaryChanges(list, v) {
+  const rows = [['職員番号', '氏名', '所属', '業務内容', '区分', '任用期間', '表・級・号', '改定前の基礎額', '改定後の基礎額', '改定前の給料・報酬額', '改定後の給料・報酬額', '月額の差']];
+  for (const a of list) {
+    const h = (a.payHistory || []).filter((x) => x.effective === v.effective).slice(-1)[0];
+    const s = staffById(a.staffId) || {};
+    rows.push([s.number || '', s.name || '', a.dept, a.title, C.KUBUN_LABEL[C.kubunOf(a)], `${C.toWarekiShort(a.start)}～${C.toWarekiShort(a.end)}`, C.salaryRefLabel(a),
+      h.oldBase, h.newBase, h.oldPay, h.newPay, h.oldPay != null && h.newPay != null ? h.newPay - h.oldPay : '']);
+  }
+  writeWorkbook(`給与改定_${C.toWarekiShort(v.effective).replace(/\./g, '')}適用_${stamp()}.xlsx`, [{ name: '給与改定', rows }]);
+}
+async function startSalaryImportFile(file) {
+  try {
+    const wb = isTextFile(file.name) ? textWorkbook(C.decodeText(await readBytes(file))).wb : await readWorkbook(file);
+    const name = wb.SheetNames.find((n) => wb.Sheets[n]['!ref'] && !C.parseSalaryTable(sheetRows(wb.Sheets[n])).error);
+    if (!name) { alert('給料表（表・級・号俸・給料月額）のシートが見つかりません。'); return; }
+    openSalaryImport(sheetRows(wb.Sheets[name]), file.name);
+  } catch (e) {
+    alert(`ファイルを読み込めませんでした：${e.message}`);
+  }
 }
 
 /* ------------------------------------------------------------
@@ -6861,6 +7256,7 @@ function renderAll() {
   renderYearEnd();
   renderKamoku();
   renderJoukinCalc();
+  renderSalaryTables();
 }
 function init() {
   loadData();
@@ -6943,6 +7339,7 @@ function init() {
 
   document.getElementById('btn-backup').onclick = doBackup;
   document.getElementById('btn-header-backup').onclick = doBackup;
+  document.getElementById('salary-file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) startSalaryImportFile(f); };
   renderBackupFolder();
   // Ctrl＋S でバックアップ（ブラウザの「名前を付けて保存」の代わり）
   document.addEventListener('keydown', (e) => {

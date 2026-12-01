@@ -917,3 +917,79 @@ test('判定値の自動入力と、パートからフルになったときの�
   const r = C.fillAutoValues(d, { ...full, payDay: '翌月21日' }, d.settings);
   assert.deepStrictEqual([r.payDay, r.socialIns], ['翌月21日', '共済(短期)']);
 });
+
+test('給料表の取込と給与改定の反映', () => {
+  const rows = [
+    ['給料表 (令和8年改定)'],
+    ['表', '', '級', '号俸', '給料月額', '', ''],
+    [1, '行政職一', 1, 1, 197100, 197100, '変・複'],
+    [1, '行政職一', 1, 5, 201600, 201600, '変・複'],
+    [1, '行政職一', 2, 1, 243700, 243700, '変・複'],
+    [3, '医療職一', 1, 5, 201600, 201600, '変・複'],
+  ];
+  const t = C.parseSalaryTable(rows);
+  assert.strictEqual(t.label, '給料表 (令和8年改定)');
+  assert.strictEqual(t.records.length, 4);
+  assert.deepStrictEqual(t.records[1], { code: '1', name: '行政職一', grade: 1, step: 5, amount: 201600 });
+  assert.deepStrictEqual(C.salaryTableSummary(t.records).map((x) => x.name), ['行政職一', '医療職一']);
+
+  const d = baseData();
+  const old = { id: 'v1', effective: '2025-04-01', rows: [
+    { code: '1', name: '行政職一', grade: 1, step: 1, amount: 190000 },
+    { code: '1', name: '行政職一', grade: 1, step: 5, amount: 195000 },
+    { code: '1', name: '行政職一', grade: 2, step: 1, amount: 240000 },
+  ] };
+  d.salaryTables.push(old);
+  // 級号あり（月額パート）・級号なしで旧表に一致・旧表にない額・手入力の報酬額・前年度で終わった任用
+  d.appointments.push(
+    appt({ id: 'a', payType: 'monthly', weeklyHours: 31, salaryTable: '行政職一', salaryGrade: 1, salaryStep: 5, baseAmount: 195000, payAmount: 156000 }),
+    appt({ id: 'b', type: 'full', payType: 'monthly', weeklyHours: 38.75, baseAmount: 190000, payAmount: 190000 }),
+    appt({ id: 'c', payType: 'hourly', baseAmount: 123456, payAmount: 758 }),
+    appt({ id: 'd', type: 'full', payType: 'monthly', weeklyHours: 38.75, baseAmount: 240000, payAmount: 250000 }),
+    appt({ id: 'e', type: 'full', payType: 'monthly', weeklyHours: 38.75, start: '2025-04-01', end: '2026-03-31', fiscalYear: 2025, baseAmount: 190000, payAmount: 190000 }),
+  );
+  const ver = { id: 'v2', effective: '2026-04-01', label: t.label, rows: t.records };
+  const plan = C.planSalaryRevision(d, ver, '2026-12-01', d.settings);
+  assert.deepStrictEqual(plan.changes.map((x) => [x.appt.id, x.oldBase, x.newBase, x.oldPay, x.newPay, x.payManual]), [
+    ['a', 195000, 201600, 156000, 161280, false],
+    ['b', 190000, 197100, 190000, 197100, false],
+    ['d', 240000, 243700, 250000, 243700, true],
+  ]);
+  assert.deepStrictEqual(plan.assigned.map((x) => [x.appt.id, C.salaryRefLabel(x.ref)]), [['b', '行政職一 1級1号'], ['d', '行政職一 2級1号']]);
+  assert.deepStrictEqual(plan.unmatched.map((x) => x.appt.id), ['c']);
+  // 前年度で終わった任用（e）は対象外
+  assert.ok(!plan.changes.concat(plan.unchanged).some((x) => x.appt.id === 'e'));
+
+  const res = C.applySalaryRevision(d, ver, '2026-12-01', d.settings);
+  const get = (id) => d.appointments.find((a) => a.id === id);
+  assert.deepStrictEqual([get('a').baseAmount, get('a').payAmount, get('b').baseAmount, get('b').payAmount, get('b').salaryStep], [201600, 161280, 197100, 197100, 1]);
+  // 手入力の報酬額は変えない（基礎額だけ新しく）
+  assert.deepStrictEqual([get('d').baseAmount, get('d').payAmount], [243700, 250000]);
+  assert.deepStrictEqual([get('e').baseAmount, get('e').salaryTable], [190000, undefined]);
+  assert.strictEqual(res.changed, 3);
+  assert.deepStrictEqual(get('a').payHistory[0], { effective: '2026-04-01', label: t.label, oldBase: 195000, newBase: 201600, oldPay: 156000, newPay: 161280, at: get('a').payHistory[0].at });
+  // 翌年度の任用案（引き継ぎ）は、その時点の給料表の額になる
+  d.salaryTables.push({ id: 'v3', effective: '2027-04-01', rows: [{ code: '1', name: '行政職一', grade: 1, step: 5, amount: 205000 }] });
+  const c = C.carryOverAppointment(d, 's1', { start: '2027-04-01' }, d.settings);
+  assert.deepStrictEqual([c.draft.baseAmount, c.draft.payAmount], [205000, 164000]);
+  // 点検：基礎額が給料表と違えば注意
+  const issues = C.validateAppointment({ ...get('a'), baseAmount: 200000 }, d, d.settings);
+  assert.ok(issues.some((i) => /給料表/.test(i.msg)));
+});
+
+test('給料表：当てはめを選び直す・当てはめない', () => {
+  const d = baseData();
+  d.appointments.push(appt({ id: 'x', type: 'full', payType: 'monthly', weeklyHours: 38.75, baseAmount: 200000, payAmount: 200000 }));
+  const v = { id: 'v', effective: '2026-04-01', rows: [
+    { code: '1', name: '行政職一', grade: 1, step: 3, amount: 200000 },
+    { code: '1', name: '行政職一', grade: 1, step: 5, amount: 210000 },
+  ] };
+  assert.deepStrictEqual(C.planSalaryRevision(d, v, '2026-12-01', d.settings).assigned.map((x) => C.salaryRefLabel(x.ref)), ['行政職一 1級3号']);
+  // 当てはめない
+  const d1 = JSON.parse(JSON.stringify(d));
+  C.applySalaryRevision(d1, v, '2026-12-01', d1.settings, { x: null });
+  assert.deepStrictEqual([d1.appointments[0].salaryTable, d1.appointments[0].baseAmount], [undefined, 200000]);
+  // 別の号を選ぶ
+  C.applySalaryRevision(d, v, '2026-12-01', d.settings, { x: { salaryTable: '行政職一', salaryGrade: 1, salaryStep: 5 } });
+  assert.deepStrictEqual([d.appointments[0].salaryStep, d.appointments[0].baseAmount, d.appointments[0].payAmount], [5, 210000, 210000]);
+});
