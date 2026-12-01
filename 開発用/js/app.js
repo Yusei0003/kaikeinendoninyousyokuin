@@ -346,7 +346,7 @@ const YEARLY_SCHEDULE = [
   { month: 2, text: '選考（書類審査・面接）、合否結果通知、採用手続書類の提出依頼' },
   { month: 3, text: '給料（報酬）額決定、翌年度の任用に関する通知（任用一覧の作成）、各課の任用起案の合議' },
 ];
-/** 今後の手続き（切替時期・伺い・保育士確認） */
+/** 今後の手続き（切替時期・保育士確認） */
 function upcomingProcedures(t, days) {
   const out = [];
   const limit = C.addDaysISO(t, days);
@@ -358,7 +358,6 @@ function upcomingProcedures(t, days) {
       if (sw.taishu > t && sw.taishu <= limit && sw.taishu <= a.end) out.push({ date: sw.taishu, name, staffId: a.staffId, what: `雇用保険→退職手当の切替（必要日数以上の月が6月超）。${C.toWarekiShort(C.switchNoticeFrom(sw.taishu))}から手続き`, basis: '総合事務組合 退職手当支給条例第2条' });
       if (sw.kyosai > t && sw.kyosai <= limit && sw.kyosai <= C.addDaysISO(a.end, 1)) out.push({ date: sw.kyosai, name, staffId: a.staffId, what: `共済組合（短期）→共済組合への切替（必要日数以上の月が12月超）。${C.toWarekiShort(C.switchNoticeFrom(sw.kyosai))}から手続き`, basis: '【国】地方公務員等共済組合法' });
     }
-    if (a.start >= t && a.start <= limit && !a.ukagai) out.push({ date: a.start, name, staffId: a.staffId, what: `任用伺いが未受理（${a.dept} ${a.title}）`, basis: '申送事項（3月下旬 任用起案）' });
     if (/保育士/.test(a.title || '') && String(a.hoikushiCheck || '') !== '済') out.push({ date: a.start, name, staffId: a.staffId, what: '保育士特定登録取消者管理システムの確認が未済', basis: '任用一覧の確認項目' });
   }
   for (const s of hiresWithoutAppointment()) {
@@ -771,7 +770,6 @@ function appointFields(fy, values, sugg, { isNew, onNewStaff } = {}) {
     { key: 'recruitMethod', label: '採用方法', type: 'select', options: Object.entries(C.RECRUIT_LABEL) },
     { key: 'start', label: '任用期間（開始）', type: 'date', required: true },
     { key: 'end', label: '任用期間（終了）', type: 'date', required: true, dynHint: true },
-    { key: 'ukagai', label: '任用伺い 受理済み（○）', type: 'checkbox' },
     { type: 'heading', label: '所属・業務', section: 'fixed', id: 'dept' },
     { key: 'deptCode', label: '所属CD', list: sugg.codes, placeholder: '例：1100' },
     { key: 'dept', label: '所属名', required: true, list: sugg.depts, placeholder: '例：総務課' },
@@ -1260,11 +1258,10 @@ function renderAppointments() {
   const rows = filteredAppointments();
   const dash = (v) => (v === '' || v == null ? '<span class="muted">-</span>' : escapeHtml(v));
   document.getElementById('appoint-table').innerHTML = tableHtml(
-    ['伺い', '年目', '公募', '勤続', '職員番号', '区分', '氏名', '所属', '業務内容', '科目', '任用期間', '時間/週', '年休', '基礎額', '給料・報酬', '期末', '社会保険', '雇保/退手', '保育士確認', '状態', '点検', ''],
+    ['年目', '公募', '勤続', '職員番号', '区分', '氏名', '所属', '業務内容', '科目', '任用期間', '時間/週', '年休', '基礎額', '給料・報酬', '期末', '社会保険', '雇保/退手', '保育士確認', '状態', '点検', ''],
     rows.map(({ a, status, issues }) => {
       const s = staffById(a.staffId) || {};
       return `<tr class="${status === 'canceled' ? 'row-muted' : issues.some((i) => i.level === 'error') ? 'row-error' : issues.length ? 'row-warning' : ''}">
-      <td>${a.ukagai ? '○' : '<span class="badge warn">未</span>'}</td>
       <td>${C.yearInServiceOf(DATA, a)}</td>
       <td>${publicRecruitCell(a)}</td>
       <td>${serviceCell(a)}</td>
@@ -1855,8 +1852,8 @@ function renderIchiranPreview(box, ws) {
     </div>
     ${res.skipped.length ? `<details open><summary>取り込まない行（${res.skipped.length}件）</summary><ul>${res.skipped.map((s) => `<li>${s.row}行目：${escapeHtml(s.reason)}</li>`).join('')}</ul></details>` : ''}
     ${noted.length ? `<details open><summary>確認が必要な行（${noted.length}件）</summary><ul>${noted.map((r) => `<li>${r._row}行目 ${escapeHtml(r.name)}：${r._notes.map(escapeHtml).join('／')}</li>`).join('')}</ul></details>` : ''}
-    ${tableHtml(['行', '伺い', '年目', '職員番号', '氏名', '区分', '所属名', '業務内容', '任用期間', '時間/週', '基礎額', '給料・報酬', '期末', '社会保険', '雇保/退手'],
-      res.records.slice(0, 100).map((r) => `<tr class="${r._notes.length ? 'row-warning' : ''}"><td>${r._row}</td><td>${r.ukagai ? '○' : ''}</td><td>${escapeHtml(r.yearInService)}</td>
+    ${tableHtml(['行', '年目', '職員番号', '氏名', '区分', '所属名', '業務内容', '任用期間', '時間/週', '基礎額', '給料・報酬', '期末', '社会保険', '雇保/退手'],
+      res.records.slice(0, 100).map((r) => `<tr class="${r._notes.length ? 'row-warning' : ''}"><td>${r._row}</td><td>${escapeHtml(r.yearInService)}</td>
         <td>${escapeHtml(r.number)}</td><td>${escapeHtml(r.name)}</td><td>${C.KUBUN_LABEL[C.kubunOf(r)]}</td><td>${escapeHtml(r.dept)}</td><td>${escapeHtml(r.title)}</td>
         <td>${C.toWarekiShort(r.start)}～${C.toWarekiShort(r.end)}</td><td>${r.weeklyHours !== '' ? r.weeklyHours : escapeHtml(r.hoursText)}</td>
         <td class="num">${escapeHtml(r.baseAmount)}</td><td class="num">${escapeHtml(r.payAmount)}</td><td>${escapeHtml(r.bonus)}</td><td>${escapeHtml(r.socialIns)}</td><td>${escapeHtml(r.empIns)}</td></tr>`))}
@@ -2794,7 +2791,7 @@ function renderReappoint() {
 /** 登録済みの再度の任用：要確認の件数と編集ボタン */
 function reappointCheckHtml(a) {
   const issues = C.validateAppointment(a, DATA, DATA.settings).filter((i) => i.level === 'error' || i.level === 'warn');
-  return `${issues.length ? `<span class="badge warn" title="${escapeHtml(issues.map((i) => i.msg).join('\n'))}">要確認 ${issues.length}</span> ` : ''}${a.ukagai ? '' : '<small class="muted">任用伺い未受理</small> '}<button class="btn-small" data-reappoint-edit="${a.id}">編集</button>`;
+  return `${issues.length ? `<span class="badge warn" title="${escapeHtml(issues.map((i) => i.msg).join('\n'))}">要確認 ${issues.length}</span> ` : ''}<button class="btn-small" data-reappoint-edit="${a.id}">編集</button>`;
 }
 function bindReappointButtons() {
   document.querySelectorAll('#reappoint-list [data-plan-open]').forEach((b) => (b.onclick = () => {
