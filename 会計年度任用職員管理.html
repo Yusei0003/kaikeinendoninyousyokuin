@@ -719,6 +719,7 @@ select.intent-select.wish-yes { border-color: var(--border); background: #fff; }
 select.intent-select.wish-no { border-color: var(--warning-border); background: var(--warning-bg); }
 select.intent-select.wish-empty { border: 2px solid var(--danger); background: var(--error-bg); color: var(--danger); font-weight: 700; }
 .import-source-note { border: 1px solid var(--warning-border); border-left: 5px solid var(--warning-border); background: var(--warning-bg); border-radius: 6px; padding: 8px 12px; margin: 6px 0 10px; font-size: 13px; line-height: 1.7; }
+.shokai-files { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
 
 </style>
 </head>
@@ -855,6 +856,7 @@ select.intent-select.wish-empty { border: 2px solid var(--danger); background: v
             <option value="third">3年目（公募の対象）</option>
           </select>
           <button class="btn-primary" id="btn-intent-import">人事評価の一覧を取り込む</button>
+          <button class="btn-secondary" id="btn-intent-shokai">未回答者の照会一覧（ZIP）</button>
           <button class="btn-secondary" id="btn-intent-export">Excelに書き出す</button>
         </div>
       </div>
@@ -3773,9 +3775,283 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return data.appointments.filter((a) => a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(k.fy) && kamokuApplies(a) && kamokuOfAppointment(data, a) === k);
   }
 
+  // ---------------------------------------------------------------
+  // 本人の希望が未回答の職員の照会（所属の補佐あて）
+  // ---------------------------------------------------------------
+  /** 照会の列（総務課の「会計年度一覧」の様式と同じ並び） */
+  const SHOKAI_HEADERS = ['職員\n番号', '会計年度\n任用年数', '身分', '氏名', '生年月日', '採用日', '所属名', '職名', '評価点数', '再度の任用', '再任用の\n希望の有無', '３会計年度経過\nによる\n再公募対象職種', '備考'];
+  const SHOKAI_COL_WIDTHS = [14, 9.625, 15.375, 16.125, 11.75, 11.75, 25.5, 50.75, 11, 11.875, 12.875, 16.25, 60];
+  /**
+   * 照会の対象者：対象年度の「年目・任用意向」の対象（フル・パート（月額））のうち、本人の希望が未回答の職員。
+   * 翌年度の任用が登録済み・退職（予定）・退職の意向ありの職員は除く（除いた理由を返す）。
+   */
+  function shokaiTargets(data, fy, settings) {
+    const targets = [];
+    const excluded = [];
+    for (const a of latestAppointmentsOfFy(data, fy).filter(isIntentTarget)) {
+      const ev = evaluationFor(data, a.staffId, fy);
+      if (ev && ev.wish) continue;
+      const st = continuationStatus(data, a, settings);
+      const reason = st.code === 'stay' ? `${fyLabel(fy + 1)}の任用が登録済み`
+        : st.code === 'leave' ? `退職（${st.detail || '登録済み'}）`
+          : ev && (ev.retireIntent || ev.retiredMark) ? st.detail || '退職の意向あり' : '';
+      if (reason) { excluded.push({ appt: a, reason }); continue; }
+      targets.push(a);
+    }
+    return { targets, excluded };
+  }
+  /** 照会の1行（様式の列の順） */
+  function shokaiRow(data, appt, fy, settings) {
+    const s = data.staff.find((x) => x.id === appt.staffId) || {};
+    const ev = evaluationFor(data, appt.staffId, fy);
+    const year = yearInServiceOf(data, appt);
+    const elig = reappointEligibility(data, appt, settings);
+    const num = String(s.number || '').trim();
+    return {
+      dept: appt.dept || '（所属なし）',
+      cells: [
+        /^\d+$/.test(num) ? Number(num) : num,
+        year || '',
+        KUBUN_LABEL[kubunOf(appt)],
+        s.name || '',
+        { date: s.birth || '' },
+        { date: s.hireDate || '' },
+        appt.dept || '',
+        appt.title || '',
+        ev && ev.totalScore !== '' && ev.totalScore != null ? Number(ev.totalScore) : '',
+        elig.ok ? '可' : '-',
+        { input: '' },
+        publicRecruitFy(data, appt, settings) === fy + 1 ? '〇' : '-',
+        '',
+      ],
+    };
+  }
+  /** 全角数字の和暦（例：令和８年１２月３日） */
+  function warekiFullWidth(iso) {
+    const d = parseISO(iso);
+    if (!d) return '';
+    const e = eraOf(d);
+    const zen = (n) => String(n).replace(/[0-9]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0xFEE0));
+    return `${e ? `${e.name}${e.year === 1 ? '元' : zen(e.year)}` : zen(d.getFullYear())}年${zen(d.getMonth() + 1)}月${zen(d.getDate())}日`;
+  }
+  /** ファイル名に使えない文字を除く */
+  function safeFileName(s) {
+    return String(s || '').replace(/[\\/:*?"<>|\r\n\t]/g, '_').replace(/^\.+/, '').trim().slice(0, 80) || '無題';
+  }
+  /**
+   * 照会のファイル一式（全体1つ＋所属ごと）を作る。
+   * 戻り値：[{ path, kind: 'all'|'dept', dept, count, bytes }]（bytes は xlsx の Uint8Array）
+   */
+  function buildShokaiFiles(data, fy, settings, asOfISO, sortFn) {
+    const { targets, excluded } = shokaiTargets(data, fy, settings);
+    const list = sortFn ? sortFn(targets) : targets.slice().sort((x, y) => String(x.dept || '').localeCompare(String(y.dept || ''), 'ja'));
+    const rows = list.map((a) => shokaiRow(data, a, fy, settings));
+    const depts = [];
+    rows.forEach((r) => { if (!depts.includes(r.dept)) depts.push(r.dept); });
+    const asOf = warekiFullWidth(asOfISO);
+    const sheet = (rs, deptLabel) => ({
+      name: '会計年度一覧',
+      kind: 'list',
+      header: `&L${asOf}現在　会計年度任用職員　再度の任用の希望　照会対象者一覧${deptLabel ? `（${deptLabel}）` : ''}&R&P／&Nページ`,
+      rows: rs.map((r) => r.cells),
+    });
+    const stamp = toWarekiShort(asOfISO);
+    const files = [];
+    const summary = {
+      name: '所属別人数',
+      kind: 'summary',
+      title: `${asOf}現在　再度の任用の希望が未回答の職員（${fyLabel(fy)}）`,
+      rows: depts.map((d, i) => [i + 1, d, rows.filter((r) => r.dept === d).length]),
+      total: rows.length,
+    };
+    files.push({ path: `00_全体_照会対象者一覧（${rows.length}人）.xlsx`, kind: 'all', dept: '', count: rows.length, bytes: buildXlsx([sheet(rows, ''), summary]) });
+    depts.forEach((d, i) => {
+      const rs = rows.filter((r) => r.dept === d);
+      files.push({ path: `各課/${String(i + 1).padStart(2, '0')}_${safeFileName(d)}（${rs.length}人）.xlsx`, kind: 'dept', dept: d, count: rs.length, bytes: buildXlsx([sheet(rs, d)]) });
+    });
+    return { files, rows, depts, excluded, zipName: `再度の任用の希望_照会_${fyLabel(fy)}_${stamp}.zip` };
+  }
+
+  // ---- 書式付きの xlsx を作る（SheetJS の無料版は書式を書けないため、XML を直接組み立てる）----
+  function xmlEsc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  }
+  function colName(i) { let s = ''; i += 1; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+  function isoToSerial(iso) {
+    const d = parseISO(iso);
+    return d ? Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000) : null;
+  }
+  // 書式の番号（styles.xml の cellXfs の順）
+  const XF = { header: 1, headerSmall: 2, headerFill: 3, center: 4, left: 5, date: 6, input: 7, title: 8, num: 9, headerFillSmall: 10 };
+  const XLSX_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + '<numFmts count="1"><numFmt numFmtId="176" formatCode="[$-411]ge.m.d;@"/></numFmts>'
+    + '<fonts count="3">'
+    + '<font><sz val="11"/><color auto="1"/><name val="ＭＳ Ｐゴシック"/><family val="3"/><charset val="128"/></font>'
+    + '<font><sz val="10"/><color auto="1"/><name val="ＭＳ Ｐゴシック"/><family val="3"/><charset val="128"/></font>'
+    + '<font><b/><sz val="12"/><color auto="1"/><name val="ＭＳ Ｐゴシック"/><family val="3"/><charset val="128"/></font>'
+    + '</fonts>'
+    + '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFD6DCE4"/><bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/><bgColor indexed="64"/></patternFill></fill></fills>'
+    + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
+    + '<border><left style="thin"><color indexed="64"/></left><right style="thin"><color indexed="64"/></right><top style="thin"><color indexed="64"/></top><bottom style="thin"><color indexed="64"/></bottom><diagonal/></border></borders>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"><alignment vertical="center"/></xf></cellStyleXfs>'
+    + '<cellXfs count="11">'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="0" fillId="2" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>'
+    + '<xf numFmtId="176" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>'
+    + '<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+    + '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+    + '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '</cellXfs>'
+    + '<cellStyles count="1"><cellStyle name="標準" xfId="0" builtinId="0"/></cellStyles>'
+    + '</styleSheet>';
+  function xCell(ref, v, s) {
+    if (v === '' || v == null) return `<c r="${ref}" s="${s}"/>`;
+    if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}" s="${s}"><v>${v}</v></c>`;
+    return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  }
+  // 照会の一覧（様式「会計年度一覧」の書式：見出しは中央・折り返し、評価点数〜備考の見出しは網掛け、日付は和暦）
+  const SHOKAI_HEADER_XF = [XF.header, XF.headerSmall, XF.header, XF.header, XF.header, XF.header, XF.header, XF.header, XF.headerFill, XF.headerFill, XF.headerFill, XF.headerFill, XF.headerFill];
+  const SHOKAI_DATA_XF = [XF.center, XF.center, XF.left, XF.left, XF.date, XF.date, XF.left, XF.left, XF.center, XF.center, XF.input, XF.center, XF.left];
+  function listSheetXml(sh) {
+    const n = sh.rows.length;
+    const last = Math.max(n + 1, 2);
+    const head = `<row r="1" ht="51" customHeight="1">${SHOKAI_HEADERS.map((h, c) => xCell(`${colName(c)}1`, h, SHOKAI_HEADER_XF[c])).join('')}</row>`;
+    const body = sh.rows.map((cells, i) => {
+      const r = i + 2;
+      return `<row r="${r}" ht="22.5" customHeight="1">${cells.map((v, c) => {
+        const ref = `${colName(c)}${r}`;
+        if (v && typeof v === 'object' && 'date' in v) { const sn = isoToSerial(v.date); return xCell(ref, sn == null ? '' : sn, XF.date); }
+        if (v && typeof v === 'object' && 'input' in v) return xCell(ref, v.input, XF.input);
+        return xCell(ref, v, SHOKAI_DATA_XF[c]);
+      }).join('')}</row>`;
+    }).join('');
+    const lastCol = colName(SHOKAI_HEADERS.length - 1);
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
+      + `<dimension ref="A1:${lastCol}${last}"/>`
+      + '<sheetViews><sheetView tabSelected="1" zoomScale="85" zoomScaleNormal="85" workbookViewId="0"><pane xSplit="2" ySplit="1" topLeftCell="C2" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="K2" sqref="K2"/></sheetView></sheetViews>'
+      + '<sheetFormatPr defaultRowHeight="18.75"/>'
+      + `<cols>${SHOKAI_COL_WIDTHS.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+      + `<sheetData>${head}${body}</sheetData>`
+      + (n ? `<autoFilter ref="A1:${lastCol}${n + 1}"/>` : '')
+      + (n ? `<dataValidations count="1"><dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorTitle="再任用の希望の有無" error="「有」か「無」を選んでください。" promptTitle="再任用の希望の有無" prompt="本人に確認して「有」か「無」を選んでください。" sqref="K2:K${n + 1}"><formula1>"有,無"</formula1></dataValidation></dataValidations>` : '')
+      + '<pageMargins left="0.70866141732283472" right="0.70866141732283472" top="0.74803149606299213" bottom="0.74803149606299213" header="0.31496062992125984" footer="0.31496062992125984"/>'
+      + '<pageSetup paperSize="8" fitToWidth="1" fitToHeight="0" orientation="landscape"/>'
+      + `<headerFooter><oddHeader>${xmlEsc(sh.header)}</oddHeader></headerFooter>`
+      + '</worksheet>';
+  }
+  function summarySheetXml(sh) {
+    const rows = [];
+    rows.push(`<row r="1" ht="22.5" customHeight="1">${xCell('A1', sh.title, XF.title)}</row>`);
+    rows.push(`<row r="3" ht="22.5" customHeight="1">${xCell('A3', 'No.', XF.headerFill)}${xCell('B3', '所属名', XF.headerFill)}${xCell('C3', '照会対象（人）', XF.headerFill)}</row>`);
+    sh.rows.forEach((r, i) => { const n = i + 4; rows.push(`<row r="${n}" ht="20.25" customHeight="1">${xCell(`A${n}`, r[0], XF.center)}${xCell(`B${n}`, r[1], XF.left)}${xCell(`C${n}`, r[2], XF.num)}</row>`); });
+    const t = sh.rows.length + 4;
+    rows.push(`<row r="${t}" ht="20.25" customHeight="1">${xCell(`A${t}`, '', XF.center)}${xCell(`B${t}`, '合計', XF.center)}${xCell(`C${t}`, sh.total, XF.num)}</row>`);
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + `<dimension ref="A1:C${t}"/>`
+      + '<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="18.75"/>'
+      + '<cols><col min="1" max="1" width="6" customWidth="1"/><col min="2" max="2" width="36" customWidth="1"/><col min="3" max="3" width="16" customWidth="1"/></cols>'
+      + `<sheetData>${rows.join('')}</sheetData>`
+      + '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'
+      + '<pageSetup paperSize="9" orientation="portrait"/>'
+      + '</worksheet>';
+  }
+  /** シートの配列から xlsx（Uint8Array）を作る */
+  function buildXlsx(sheets) {
+    const enc = (s) => new TextEncoder().encode(s);
+    const ws = sheets.map((sh) => (sh.kind === 'summary' ? summarySheetXml(sh) : listSheetXml(sh)));
+    const defined = [];
+    sheets.forEach((sh, i) => {
+      if (sh.kind !== 'list') return;
+      const q = `'${sh.name.replace(/'/g, "''")}'`;
+      defined.push(`<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${xmlEsc(q)}!$1:$1</definedName>`);
+      if (sh.rows.length) defined.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${xmlEsc(q)}!$A$1:$${colName(SHOKAI_HEADERS.length - 1)}$${sh.rows.length + 1}</definedName>`);
+    });
+    const files = [
+      { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        + ws.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>' },
+      { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+      { name: 'xl/workbook.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>'
+        + sheets.map((sh, i) => `<sheet name="${xmlEsc(sh.name.slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets>'
+        + (defined.length ? `<definedNames>${defined.join('')}</definedNames>` : '') + '</workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + ws.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')
+        + `<Relationship Id="rId${ws.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+      { name: 'xl/styles.xml', data: XLSX_STYLES },
+      ...ws.map((x, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: x })),
+    ];
+    return zipFiles(files.map((f) => ({ name: f.name, data: enc(f.data) })));
+  }
+
+  // ---- ZIP（無圧縮）。ファイル名は UTF-8（フラグと Unicode Path 拡張の両方を付ける）----
+  let CRC_TABLE = null;
+  function crc32(bytes) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC_TABLE[n] = c >>> 0; }
+    }
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function zipFiles(files, date) {
+    const enc = new TextEncoder();
+    const d = date || new Date();
+    const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    const dosDate = ((Math.max(d.getFullYear(), 1980) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name);
+      const data = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+      const crc = crc32(data);
+      // Info-ZIP Unicode Path Extra Field (0x7075)：UTF-8 フラグを見ない解凍ソフト向け
+      const extra = new Uint8Array(4 + 5 + name.length);
+      const ev = new DataView(extra.buffer);
+      ev.setUint16(0, 0x7075, true); ev.setUint16(2, 5 + name.length, true); extra[4] = 1; ev.setUint32(5, crc32(name), true); extra.set(name, 9);
+      const lh = new Uint8Array(30 + name.length + extra.length);
+      const lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(8, 0, true);
+      lv.setUint16(10, dosTime, true); lv.setUint16(12, dosDate, true); lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true); lv.setUint16(26, name.length, true); lv.setUint16(28, extra.length, true);
+      lh.set(name, 30); lh.set(extra, 30 + name.length);
+      const ch = new Uint8Array(46 + name.length + extra.length);
+      const cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true);
+      cv.setUint16(12, dosTime, true); cv.setUint16(14, dosDate, true); cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true); cv.setUint16(28, name.length, true); cv.setUint16(30, extra.length, true);
+      cv.setUint32(42, offset, true);
+      ch.set(name, 46); ch.set(extra, 46 + name.length);
+      locals.push(lh, data);
+      centrals.push(ch);
+      offset += lh.length + data.length;
+    }
+    const cdSize = centrals.reduce((s, x) => s + x.length, 0);
+    const end = new Uint8Array(22);
+    const endv = new DataView(end.buffer);
+    endv.setUint32(0, 0x06054b50, true); endv.setUint16(8, files.length, true); endv.setUint16(10, files.length, true);
+    endv.setUint32(12, cdSize, true); endv.setUint32(16, offset, true);
+    const out = new Uint8Array(offset + cdSize + 22);
+    let p = 0;
+    for (const part of [...locals, ...centrals, end]) { out.set(part, p); p += part.length; }
+    return out;
+  }
+
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,
@@ -6788,6 +7064,45 @@ function yearsCheckHtml(ev, year) {
   if (c.adopted === 'file') return `<br><small class="years-note file" title="人事評価の一覧の取込で、ファイルの年数に合わせました">評価一覧に合わせた<br>（元 ${c.system}年目）</small>`;
   return `<br><small class="years-note" title="人事評価の一覧では${c.file}年目でしたが、システムの年目（${c.system}年目）に合わせました">システムに合わせた<br>（評価一覧 ${c.file}年目）</small>`;
 }
+/** 本人の希望が未回答の職員の照会一覧（全体＋各課）をまとめたZIP */
+function openShokaiZip() {
+  const fy = currentFy();
+  const today = C.toISO(new Date());
+  const render = () => {
+    const asOf = document.getElementById('shokai-asof').value || today;
+    const res = C.buildShokaiFiles(DATA, fy, DATA.settings, asOf, sortByDept);
+    const box = document.getElementById('shokai-preview');
+    box.innerHTML = `
+      <div class="import-summary">
+        <div><strong>照会の対象：${res.rows.length}人</strong>（${res.depts.length}所属）　ZIPのファイル名：${escapeHtml(res.zipName)}</div>
+        <div class="muted">中身（すべてExcel）：</div>
+        <ul class="shokai-files">${res.files.map((f) => `<li>${f.kind === 'all' ? '<span class="badge ok">全体</span>' : '<span class="badge">各課</span>'} ${escapeHtml(f.path)}</li>`).join('')}</ul>
+      </div>
+      ${tableHtml(['所属名', '人数', '照会対象の職員'], res.depts.map((d) => {
+        const rs = res.rows.filter((r) => r.dept === d);
+        return `<tr><td>${escapeHtml(d)}</td><td>${rs.length}人</td><td>${rs.map((r) => `${escapeHtml(r.cells[3])}<small class="muted">（${r.cells[1]}年目${r.cells[11] === '〇' ? '・公募の対象' : ''}）</small>`).join('、')}</td></tr>`;
+      }), '本人の希望が未回答の職員はいません。')}
+      ${res.excluded.length ? `<details><summary>未回答だが照会しない職員（${res.excluded.length}人）</summary><ul>${res.excluded.map((x) => `<li>${escapeHtml(staffName(x.appt.staffId))}（${escapeHtml(x.appt.dept || '')}）：${escapeHtml(x.reason)}</li>`).join('')}</ul></details>` : ''}`;
+    const btn = document.getElementById('btn-shokai-zip');
+    btn.disabled = !res.rows.length;
+    btn.onclick = () => {
+      const zip = C.zipFiles(res.files.map((f) => ({ name: f.path, data: f.bytes })));
+      downloadBlob(res.zipName, new Blob([zip], { type: 'application/zip' }));
+      showToast(`照会一覧のZIPを作成しました（全体1・各課${res.depts.length}ファイル）。`);
+    };
+  };
+  openModal('本人の希望が未回答の職員の照会一覧（ZIP）', `
+    <p class="hint">「年目・任用意向」の対象（フルタイム・パート（月額））のうち、<strong>本人の希望（再度の任用）が未回答</strong>の職員について、所属の補佐あての照会に使う一覧を作ります。
+      様式は総務課の「会計年度一覧」と同じ列です。<strong>「再任用の希望の有無」の欄は黄色の空欄</strong>（有・無から選べます）になっているので、所属で記入してもらってください。
+      ZIPには<strong>全体の一覧（所属別人数のシート付き）</strong>と、<strong>各課の一覧（「各課」フォルダ）</strong>が入ります。中身はすべてExcelです。</p>
+    <form class="grid-form" onsubmit="return false">
+      <label>基準日（ヘッダーの「○年○月○日現在」）<input type="date" id="shokai-asof" value="${today}"></label>
+    </form>
+    <div id="shokai-preview"></div>
+    <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-shokai-zip">ZIPを作成してダウンロード</button></div>`, { wide: true });
+  document.getElementById('shokai-asof').onchange = render;
+  render();
+}
 function exportIntent() {
   const fy = currentFy();
   const rows = [['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '退職の意向', '翌年度の見込み']];
@@ -7650,6 +7965,7 @@ function init() {
   document.getElementById('intent-filter').onchange = renderIntent;
   document.getElementById('btn-intent-export').onclick = exportIntent;
   document.getElementById('btn-intent-import').onclick = () => openInlineImport('hyoka');
+  document.getElementById('btn-intent-shokai').onclick = openShokaiZip;
   document.getElementById('btn-recruit-add').onclick = () => openRecruitForm(null);
   document.getElementById('btn-recruit-export').onclick = exportRecruit;
   document.getElementById('btn-reappoint-register').onclick = registerReappoint;

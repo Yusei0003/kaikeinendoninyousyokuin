@@ -1062,3 +1062,45 @@ test('年目・任用意向の対象はフルタイム・パート（月額）�
   assert.strictEqual(C.isIntentTarget({ type: 'part', payType: 'hourly' }), false);
   assert.strictEqual(C.isIntentTarget({ type: 'part', payType: 'daily' }), false);
 });
+
+test('照会一覧：本人の希望が未回答の職員を所属ごとにまとめ、ZIP（Excel）で出す', () => {
+  const X = require('../vendor/xlsx.core.min.js');
+  const d = baseData();
+  d.staff.push({ id: 's2', number: '1002', name: '架空 太郎', birth: '1980-05-01', hireDate: '2024-04-01' },
+    { id: 's3', number: '1003', name: '見本 次郎' }, { id: 's4', number: '1004', name: '例示 三郎' }, { id: 's5', number: '1005', name: '時給 四郎' });
+  d.appointments.push(
+    appt({ staffId: 's1', type: 'full', payType: 'monthly', dept: '市民課', yearInService: 2 }),
+    appt({ staffId: 's2', type: 'part', payType: 'monthly', dept: '税務課', yearInService: 3 }),
+    appt({ staffId: 's3', type: 'full', payType: 'monthly', dept: '市民課', yearInService: 1 }),
+    appt({ staffId: 's4', type: 'full', payType: 'monthly', dept: '市民課', yearInService: 1 }),
+    appt({ staffId: 's5', type: 'part', payType: 'hourly', dept: '市民課', yearInService: 1 }));
+  d.evaluations.push({ id: 'e3', staffId: 's3', fiscalYear: 2026, wish: 'yes', items: {} },
+    { id: 'e4', staffId: 's4', fiscalYear: 2026, wish: '', retireIntent: true, items: {} },
+    { id: 'e2', staffId: 's2', fiscalYear: 2026, wish: '', totalScore: 30, items: {} });
+  const res = C.buildShokaiFiles(d, 2026, d.settings, '2026-12-03');
+  // 希望あり・時間額は対象外、退職の意向ありは除外理由つき
+  assert.deepStrictEqual(res.rows.map((r) => r.cells[3]), ['山田 花子', '架空 太郎']);
+  assert.deepStrictEqual(res.excluded.map((x) => x.appt.staffId), ['s4']);
+  assert.deepStrictEqual(res.depts, ['市民課', '税務課']);
+  assert.deepStrictEqual(res.files.map((f) => f.path), ['00_全体_照会対象者一覧（2人）.xlsx', '各課/01_市民課（1人）.xlsx', '各課/02_税務課（1人）.xlsx']);
+  const wb = X.read(res.files[0].bytes, { type: 'array' });
+  assert.deepStrictEqual(wb.SheetNames, ['会計年度一覧', '所属別人数']);
+  const rows = X.utils.sheet_to_json(wb.Sheets['会計年度一覧'], { header: 1, defval: '' });
+  assert.strictEqual(rows[0][10], '再任用の\n希望の有無');
+  assert.deepStrictEqual(rows[2].slice(0, 4), [1002, 3, 'パート(月額)', '架空 太郎']);
+  assert.strictEqual(rows[2][4], C.isoToSerial('1980-05-01'));
+  assert.deepStrictEqual(rows[2].slice(8, 12), [30, '-', '', '〇']);
+  assert.deepStrictEqual(rows[1].slice(9, 12), ['可', '', '-']);
+  const one = X.read(res.files[2].bytes, { type: 'array' });
+  assert.strictEqual(X.utils.sheet_to_json(one.Sheets['会計年度一覧'], { header: 1 }).length, 2);
+  // ZIP：ファイル名は UTF-8、中身はそのまま取り出せる
+  const zip = C.zipFiles(res.files.map((f) => ({ name: f.path, data: f.bytes })));
+  const dv = new DataView(zip.buffer);
+  assert.strictEqual(dv.getUint32(0, true), 0x04034b50);
+  assert.strictEqual(dv.getUint16(6, true) & 0x0800, 0x0800);
+  const nameLen = dv.getUint16(26, true);
+  assert.strictEqual(new TextDecoder().decode(zip.slice(30, 30 + nameLen)), '00_全体_照会対象者一覧（2人）.xlsx');
+  assert.strictEqual(C.crc32(new TextEncoder().encode('123456789')).toString(16), 'cbf43926');
+  assert.strictEqual(C.warekiFullWidth('2026-12-03'), '令和８年１２月３日');
+  assert.strictEqual(C.safeFileName('総務課/職員係'), '総務課_職員係');
+});

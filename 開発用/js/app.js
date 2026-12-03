@@ -2982,6 +2982,45 @@ function yearsCheckHtml(ev, year) {
   if (c.adopted === 'file') return `<br><small class="years-note file" title="人事評価の一覧の取込で、ファイルの年数に合わせました">評価一覧に合わせた<br>（元 ${c.system}年目）</small>`;
   return `<br><small class="years-note" title="人事評価の一覧では${c.file}年目でしたが、システムの年目（${c.system}年目）に合わせました">システムに合わせた<br>（評価一覧 ${c.file}年目）</small>`;
 }
+/** 本人の希望が未回答の職員の照会一覧（全体＋各課）をまとめたZIP */
+function openShokaiZip() {
+  const fy = currentFy();
+  const today = C.toISO(new Date());
+  const render = () => {
+    const asOf = document.getElementById('shokai-asof').value || today;
+    const res = C.buildShokaiFiles(DATA, fy, DATA.settings, asOf, sortByDept);
+    const box = document.getElementById('shokai-preview');
+    box.innerHTML = `
+      <div class="import-summary">
+        <div><strong>照会の対象：${res.rows.length}人</strong>（${res.depts.length}所属）　ZIPのファイル名：${escapeHtml(res.zipName)}</div>
+        <div class="muted">中身（すべてExcel）：</div>
+        <ul class="shokai-files">${res.files.map((f) => `<li>${f.kind === 'all' ? '<span class="badge ok">全体</span>' : '<span class="badge">各課</span>'} ${escapeHtml(f.path)}</li>`).join('')}</ul>
+      </div>
+      ${tableHtml(['所属名', '人数', '照会対象の職員'], res.depts.map((d) => {
+        const rs = res.rows.filter((r) => r.dept === d);
+        return `<tr><td>${escapeHtml(d)}</td><td>${rs.length}人</td><td>${rs.map((r) => `${escapeHtml(r.cells[3])}<small class="muted">（${r.cells[1]}年目${r.cells[11] === '〇' ? '・公募の対象' : ''}）</small>`).join('、')}</td></tr>`;
+      }), '本人の希望が未回答の職員はいません。')}
+      ${res.excluded.length ? `<details><summary>未回答だが照会しない職員（${res.excluded.length}人）</summary><ul>${res.excluded.map((x) => `<li>${escapeHtml(staffName(x.appt.staffId))}（${escapeHtml(x.appt.dept || '')}）：${escapeHtml(x.reason)}</li>`).join('')}</ul></details>` : ''}`;
+    const btn = document.getElementById('btn-shokai-zip');
+    btn.disabled = !res.rows.length;
+    btn.onclick = () => {
+      const zip = C.zipFiles(res.files.map((f) => ({ name: f.path, data: f.bytes })));
+      downloadBlob(res.zipName, new Blob([zip], { type: 'application/zip' }));
+      showToast(`照会一覧のZIPを作成しました（全体1・各課${res.depts.length}ファイル）。`);
+    };
+  };
+  openModal('本人の希望が未回答の職員の照会一覧（ZIP）', `
+    <p class="hint">「年目・任用意向」の対象（フルタイム・パート（月額））のうち、<strong>本人の希望（再度の任用）が未回答</strong>の職員について、所属の補佐あての照会に使う一覧を作ります。
+      様式は総務課の「会計年度一覧」と同じ列です。<strong>「再任用の希望の有無」の欄は黄色の空欄</strong>（有・無から選べます）になっているので、所属で記入してもらってください。
+      ZIPには<strong>全体の一覧（所属別人数のシート付き）</strong>と、<strong>各課の一覧（「各課」フォルダ）</strong>が入ります。中身はすべてExcelです。</p>
+    <form class="grid-form" onsubmit="return false">
+      <label>基準日（ヘッダーの「○年○月○日現在」）<input type="date" id="shokai-asof" value="${today}"></label>
+    </form>
+    <div id="shokai-preview"></div>
+    <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-shokai-zip">ZIPを作成してダウンロード</button></div>`, { wide: true });
+  document.getElementById('shokai-asof').onchange = render;
+  render();
+}
 function exportIntent() {
   const fy = currentFy();
   const rows = [['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '退職の意向', '翌年度の見込み']];
@@ -3844,6 +3883,7 @@ function init() {
   document.getElementById('intent-filter').onchange = renderIntent;
   document.getElementById('btn-intent-export').onclick = exportIntent;
   document.getElementById('btn-intent-import').onclick = () => openInlineImport('hyoka');
+  document.getElementById('btn-intent-shokai').onclick = openShokaiZip;
   document.getElementById('btn-recruit-add').onclick = () => openRecruitForm(null);
   document.getElementById('btn-recruit-export').onclick = exportRecruit;
   document.getElementById('btn-reappoint-register').onclick = registerReappoint;
