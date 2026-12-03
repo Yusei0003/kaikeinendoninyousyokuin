@@ -138,10 +138,12 @@
             <option value="missing">本人の希望が未回答</option>
             <option value="third">3年目（公募の対象）</option>
           </select>
+          <button class="btn-primary" id="btn-intent-import">人事評価の一覧を取り込む</button>
           <button class="btn-secondary" id="btn-intent-export">Excelに書き出す</button>
         </div>
       </div>
       <p class="hint">対象年度に任用のある職員について、3年周期の何年目か・勤続・公募年度を確認し、<strong>再度の任用の可否は年目で判定</strong>します（3年目でなければ「可」、3年目は「不可」で翌年度は公募）。<strong>本人の希望</strong>はその場で選んで入力できます（選ぶと自動で保存。未回答は赤、希望しないは黄色で表示）。（市マニュアル第Ⅷ章2では、再度の任用は人事評価の結果と本人の希望により判断するとされています。評語は参考として表示します。）3年目の職員は翌年度は公募の対象です（本人の応募は可）。</p>
+      <p class="import-source-note">「人事評価の一覧を取り込む」で、会計年度任用年数・本人の希望（再度の任用）・退職の意向をまとめて入れられます。<strong>注意：人事評価の一覧（「会計年度任用職員_評価一覧」のExcel）は、係長からもらってください。</strong></p>
       <div id="intent-summary" class="mini-stats"></div>
       <div id="intent-table"></div>
     </div>
@@ -297,7 +299,7 @@
           <tr><td><strong>任用（人事システム）</strong><br><small>任期が継続しているかの確認</small></td><td>人事sys →「ﾆ 任用」→ 何も入力せずに「検索」で出力</td>
             <td>職員番号、氏名、区分、開始日、終了日（空欄＝継続中）</td><td>退職事由、備考</td>
             <td>職員ごとの在職期間。途切れの確認、勤続（年休の継続勤務年数）、フルタイムの継続（退手・共済の切替）の判定</td></tr>
-          <tr><td><strong>人事評価の一覧</strong><br><small>人事評価のとき（上期・下期）</small></td><td>人事システムの「会計年度任用職員_評価一覧」</td>
+          <tr><td><strong>人事評価の一覧</strong><br><small>人事評価のとき（上期・下期）</small></td><td>「会計年度任用職員_評価一覧」<br><strong>係長からもらう</strong>（「年目・任用意向」タブからも取込可）</td>
             <td>職員番号（または氏名）と、会計年度任用年数・再度の任用の希望・退職の意向・評価のいずれか</td>
             <td>身分、フリガナ、所属名、職名、年度、期、合計、評価、総合評価（文章ならコメント）、評価年月日、一次・二次評価者。<strong>見出しの名前で読むので、列の並びが変わっても読めます</strong>（-1〜-5・備考・兼職は読まない）</td>
             <td>その年度の3年周期の年目、本人の希望（再度の任用）、退職の意向、評語・コメント（年目・任用意向、再度の任用、公募職種の判定）</td></tr>
@@ -325,7 +327,7 @@
             <option value="ninyoIchiran">任用一覧（総務課の様式）</option>
             <option value="meibo">職員名簿（人事システムの出力）</option>
             <option value="jinjiNinyo">任用（人事システム：ﾆ 任用の検索結果）</option>
-            <option value="hyoka">人事評価の一覧（年数・再度の任用の希望・退職の意向）</option>
+            <option value="hyoka">人事評価の一覧（係長からもらう：年数・再度の任用の希望・退職の意向）</option>
             <option value="nensu">年数確認データ（3年周期の何年目か）</option>
             <option value="kamoku">科目（会計・款項目 アップロード）</option>
             <option value="kyuryo">給料表（給与改定）</option>

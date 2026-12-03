@@ -717,6 +717,7 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
 select.intent-select.wish-yes { border-color: var(--border); background: #fff; }
 select.intent-select.wish-no { border-color: var(--warning-border); background: var(--warning-bg); }
 select.intent-select.wish-empty { border: 2px solid var(--danger); background: var(--error-bg); color: var(--danger); font-weight: 700; }
+.import-source-note { border: 1px solid var(--warning-border); border-left: 5px solid var(--warning-border); background: var(--warning-bg); border-radius: 6px; padding: 8px 12px; margin: 6px 0 10px; font-size: 13px; line-height: 1.7; }
 
 </style>
 </head>
@@ -852,10 +853,12 @@ select.intent-select.wish-empty { border: 2px solid var(--danger); background: v
             <option value="missing">本人の希望が未回答</option>
             <option value="third">3年目（公募の対象）</option>
           </select>
+          <button class="btn-primary" id="btn-intent-import">人事評価の一覧を取り込む</button>
           <button class="btn-secondary" id="btn-intent-export">Excelに書き出す</button>
         </div>
       </div>
       <p class="hint">対象年度に任用のある職員について、3年周期の何年目か・勤続・公募年度を確認し、<strong>再度の任用の可否は年目で判定</strong>します（3年目でなければ「可」、3年目は「不可」で翌年度は公募）。<strong>本人の希望</strong>はその場で選んで入力できます（選ぶと自動で保存。未回答は赤、希望しないは黄色で表示）。（市マニュアル第Ⅷ章2では、再度の任用は人事評価の結果と本人の希望により判断するとされています。評語は参考として表示します。）3年目の職員は翌年度は公募の対象です（本人の応募は可）。</p>
+      <p class="import-source-note">「人事評価の一覧を取り込む」で、会計年度任用年数・本人の希望（再度の任用）・退職の意向をまとめて入れられます。<strong>注意：人事評価の一覧（「会計年度任用職員_評価一覧」のExcel）は、係長からもらってください。</strong></p>
       <div id="intent-summary" class="mini-stats"></div>
       <div id="intent-table"></div>
     </div>
@@ -1011,7 +1014,7 @@ select.intent-select.wish-empty { border: 2px solid var(--danger); background: v
           <tr><td><strong>任用（人事システム）</strong><br><small>任期が継続しているかの確認</small></td><td>人事sys →「ﾆ 任用」→ 何も入力せずに「検索」で出力</td>
             <td>職員番号、氏名、区分、開始日、終了日（空欄＝継続中）</td><td>退職事由、備考</td>
             <td>職員ごとの在職期間。途切れの確認、勤続（年休の継続勤務年数）、フルタイムの継続（退手・共済の切替）の判定</td></tr>
-          <tr><td><strong>人事評価の一覧</strong><br><small>人事評価のとき（上期・下期）</small></td><td>人事システムの「会計年度任用職員_評価一覧」</td>
+          <tr><td><strong>人事評価の一覧</strong><br><small>人事評価のとき（上期・下期）</small></td><td>「会計年度任用職員_評価一覧」<br><strong>係長からもらう</strong>（「年目・任用意向」タブからも取込可）</td>
             <td>職員番号（または氏名）と、会計年度任用年数・再度の任用の希望・退職の意向・評価のいずれか</td>
             <td>身分、フリガナ、所属名、職名、年度、期、合計、評価、総合評価（文章ならコメント）、評価年月日、一次・二次評価者。<strong>見出しの名前で読むので、列の並びが変わっても読めます</strong>（-1〜-5・備考・兼職は読まない）</td>
             <td>その年度の3年周期の年目、本人の希望（再度の任用）、退職の意向、評語・コメント（年目・任用意向、再度の任用、公募職種の判定）</td></tr>
@@ -1039,7 +1042,7 @@ select.intent-select.wish-empty { border: 2px solid var(--danger); background: v
             <option value="ninyoIchiran">任用一覧（総務課の様式）</option>
             <option value="meibo">職員名簿（人事システムの出力）</option>
             <option value="jinjiNinyo">任用（人事システム：ﾆ 任用の検索結果）</option>
-            <option value="hyoka">人事評価の一覧（年数・再度の任用の希望・退職の意向）</option>
+            <option value="hyoka">人事評価の一覧（係長からもらう：年数・再度の任用の希望・退職の意向）</option>
             <option value="nensu">年数確認データ（3年周期の何年目か）</option>
             <option value="kamoku">科目（会計・款項目 アップロード）</option>
             <option value="kyuryo">給料表（給与改定）</option>
@@ -6019,6 +6022,8 @@ async function importApplicants(exam, file, input) {
     input.value = '';
   }
 }
+/** 人事評価の一覧の入手先（注意書き） */
+const HYOKA_SOURCE_NOTE = '<strong>注意：人事評価の一覧（「会計年度任用職員_評価一覧」のExcel）は、係長からもらってください。</strong>';
 /**
  * 職員台帳・任用一覧から開く取込画面（「Excel取込」タブと同じ処理。選べる種類だけを絞る）
  * kinds: [[種類, 表示名, 説明]]
@@ -6039,6 +6044,15 @@ const INLINE_IMPORTS = {
       ['appointments', '任用（汎用のExcel）', '職員番号・氏名・所属・職名・区分・任期・報酬などの列があるExcel。'],
     ],
   },
+  hyoka: {
+    title: '人事評価の一覧を取り込む',
+    paste: false,
+    template: false,
+    note: HYOKA_SOURCE_NOTE,
+    kinds: [
+      ['hyoka', '人事評価の一覧（会計年度任用職員_評価一覧）', '会計年度任用年数・再度の任用の希望・退職の意向・評語を取り込みます。見出しの名前で読むので、列の並びが変わっても読めます。取り込む前に、会計年度任用年数をシステムの年目と突き合わせます。'],
+    ],
+  },
 };
 function pasteBoxHtml(where) {
   const staff = where === 'staff';
@@ -6055,6 +6069,7 @@ function pasteBoxHtml(where) {
 function openInlineImport(where) {
   const def = INLINE_IMPORTS[where];
   const staff = where === 'staff';
+  const paste = def.paste !== false ? pasteBoxHtml(where) : '';
   const fileForm = `
     <form class="grid-form" onsubmit="return false">
       <label>取り込む内容
@@ -6066,9 +6081,10 @@ function openInlineImport(where) {
     </form>
     <p class="hint" id="import-kind-hint"></p>`;
   openModal(def.title, `
-    ${staff ? pasteBoxHtml(where) + fileForm : fileForm + pasteBoxHtml(where)}
+    ${def.note ? `<div class="import-source-note">${def.note}</div>` : ''}
+    ${staff ? paste + fileForm : fileForm + paste}
     <div class="row-actions">
-      <button type="button" class="btn-secondary" id="btn-import-template">取込用のひな形をダウンロード</button>
+      ${def.template === false ? '' : '<button type="button" class="btn-secondary" id="btn-import-template">取込用のひな形をダウンロード</button>'}
       <span class="muted">ほかの種類（年数確認データ・科目など）は「Excel取込」タブから取り込めます。</span>
     </div>
     <div id="import-preview"></div>`, { wide: true });
@@ -6081,11 +6097,11 @@ function openInlineImport(where) {
   };
   showHint();
   impEl('import-file').onchange = onImportFile;
-  bindPasteBox();
+  if (paste) bindPasteBox();
   impEl('import-kind').onchange = () => { showHint(); renderImportPreview(); };
   impEl('import-sheet').onchange = renderImportPreview;
   impEl('import-create-staff').onchange = renderImportPreview;
-  impEl('btn-import-template').onclick = downloadImportTemplate;
+  if (impEl('btn-import-template')) impEl('btn-import-template').onclick = downloadImportTemplate;
   if (staff) impEl('import-text').focus();
 }
 /** 貼り付け欄：貼り付けたら自動で読み込む */
@@ -7610,6 +7626,7 @@ function init() {
   document.getElementById('btn-exam-add').onclick = () => openExamForm(null);
   document.getElementById('intent-filter').onchange = renderIntent;
   document.getElementById('btn-intent-export').onclick = exportIntent;
+  document.getElementById('btn-intent-import').onclick = () => openInlineImport('hyoka');
   document.getElementById('btn-recruit-add').onclick = () => openRecruitForm(null);
   document.getElementById('btn-recruit-export').onclick = exportRecruit;
   document.getElementById('btn-reappoint-register').onclick = registerReappoint;

@@ -2221,6 +2221,8 @@ async function importApplicants(exam, file, input) {
     input.value = '';
   }
 }
+/** 人事評価の一覧の入手先（注意書き） */
+const HYOKA_SOURCE_NOTE = '<strong>注意：人事評価の一覧（「会計年度任用職員_評価一覧」のExcel）は、係長からもらってください。</strong>';
 /**
  * 職員台帳・任用一覧から開く取込画面（「Excel取込」タブと同じ処理。選べる種類だけを絞る）
  * kinds: [[種類, 表示名, 説明]]
@@ -2241,6 +2243,15 @@ const INLINE_IMPORTS = {
       ['appointments', '任用（汎用のExcel）', '職員番号・氏名・所属・職名・区分・任期・報酬などの列があるExcel。'],
     ],
   },
+  hyoka: {
+    title: '人事評価の一覧を取り込む',
+    paste: false,
+    template: false,
+    note: HYOKA_SOURCE_NOTE,
+    kinds: [
+      ['hyoka', '人事評価の一覧（会計年度任用職員_評価一覧）', '会計年度任用年数・再度の任用の希望・退職の意向・評語を取り込みます。見出しの名前で読むので、列の並びが変わっても読めます。取り込む前に、会計年度任用年数をシステムの年目と突き合わせます。'],
+    ],
+  },
 };
 function pasteBoxHtml(where) {
   const staff = where === 'staff';
@@ -2257,6 +2268,7 @@ function pasteBoxHtml(where) {
 function openInlineImport(where) {
   const def = INLINE_IMPORTS[where];
   const staff = where === 'staff';
+  const paste = def.paste !== false ? pasteBoxHtml(where) : '';
   const fileForm = `
     <form class="grid-form" onsubmit="return false">
       <label>取り込む内容
@@ -2268,9 +2280,10 @@ function openInlineImport(where) {
     </form>
     <p class="hint" id="import-kind-hint"></p>`;
   openModal(def.title, `
-    ${staff ? pasteBoxHtml(where) + fileForm : fileForm + pasteBoxHtml(where)}
+    ${def.note ? `<div class="import-source-note">${def.note}</div>` : ''}
+    ${staff ? paste + fileForm : fileForm + paste}
     <div class="row-actions">
-      <button type="button" class="btn-secondary" id="btn-import-template">取込用のひな形をダウンロード</button>
+      ${def.template === false ? '' : '<button type="button" class="btn-secondary" id="btn-import-template">取込用のひな形をダウンロード</button>'}
       <span class="muted">ほかの種類（年数確認データ・科目など）は「Excel取込」タブから取り込めます。</span>
     </div>
     <div id="import-preview"></div>`, { wide: true });
@@ -2283,11 +2296,11 @@ function openInlineImport(where) {
   };
   showHint();
   impEl('import-file').onchange = onImportFile;
-  bindPasteBox();
+  if (paste) bindPasteBox();
   impEl('import-kind').onchange = () => { showHint(); renderImportPreview(); };
   impEl('import-sheet').onchange = renderImportPreview;
   impEl('import-create-staff').onchange = renderImportPreview;
-  impEl('btn-import-template').onclick = downloadImportTemplate;
+  if (impEl('btn-import-template')) impEl('btn-import-template').onclick = downloadImportTemplate;
   if (staff) impEl('import-text').focus();
 }
 /** 貼り付け欄：貼り付けたら自動で読み込む */
@@ -3812,6 +3825,7 @@ function init() {
   document.getElementById('btn-exam-add').onclick = () => openExamForm(null);
   document.getElementById('intent-filter').onchange = renderIntent;
   document.getElementById('btn-intent-export').onclick = exportIntent;
+  document.getElementById('btn-intent-import').onclick = () => openInlineImport('hyoka');
   document.getElementById('btn-recruit-add').onclick = () => openRecruitForm(null);
   document.getElementById('btn-recruit-export').onclick = exportRecruit;
   document.getElementById('btn-reappoint-register').onclick = registerReappoint;
