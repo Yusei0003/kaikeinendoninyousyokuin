@@ -1028,3 +1028,12 @@ test('人事評価の一覧：見出しの名前で読む（列の並びが変�
   assert.deepStrictEqual([st.code, st.detail], ['leave_expected', '退職の意向あり']);
   assert.ok(C.buildNextYearPlan(d, 2026, d.settings)[0].reasons.includes('退職の意向あり'));
 });
+
+test('システムの年目（人事評価の一覧の会計年度任用年数との突き合わせ用）', () => {
+  const d = baseData();
+  assert.strictEqual(C.systemCycleYear(d, 's1', 2026), null);
+  d.staff[0].cycleYears = { 2026: 2 };
+  assert.strictEqual(C.systemCycleYear(d, 's1', 2026), 2);
+  d.appointments.push(appt({ yearInService: 3 }));
+  assert.strictEqual(C.systemCycleYear(d, 's1', 2026), 3);
+});

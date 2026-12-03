@@ -2078,6 +2078,18 @@
     ['ev2Title', '二次評価者職', (h) => h === '二次評価者職'],
     ['ev2Name', '二次評価者氏名', (h) => h === '二次評価者氏名' || h === '二次評価者'],
   ];
+  /**
+   * システムに登録されている、その年度の3年周期の年目（人事評価の一覧の会計年度任用年数と突き合わせる）。
+   * その年度の任用があれば任用の年目（入力値・年数確認データ・任用履歴から）、なければ年数確認データの値。なければ null
+   */
+  function systemCycleYear(data, staffId, fy) {
+    if (!staffId) return null;
+    const appt = latestAppointmentsOfFy(data, fy).find((a) => a.staffId === staffId);
+    if (appt) return yearInServiceOf(data, appt);
+    const st = staffOf(data, staffId);
+    const y = st && st.cycleYears ? Number(st.cycleYears[fy]) : 0;
+    return y > 0 ? y : null;
+  }
   /** 再度の任用の希望：希望する→yes、希望しない→no、空欄→''（不明な書き方は raw のまま返す） */
   function parseWish(v) {
     const s = String(v == null ? '' : v).normalize('NFKC').replace(/\s/g, '');
@@ -2581,7 +2593,7 @@
     parsePeriod, toWarekiShort, parseNinyoIchiran, ninyoIchiranRows,
     hasSalaryRef, salaryRefLabel, parseSalaryTable, salaryTableSummary, salaryVersionAt, salaryAsOf, salaryAmount, matchSalary, planSalaryRevision, applySalaryRevision,
     CARRY_FIELDS, AUTO_FIELDS, previousAppointment, carryOverAppointment, appointmentAutoValues, fillAutoValues,
-    HYOKA_COLUMNS, parseWish, parseRetireIntent, parseHyokaIchiran,
+    HYOKA_COLUMNS, systemCycleYear, parseWish, parseRetireIntent, parseHyokaIchiran,
     parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, hasAppointmentOn,
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,

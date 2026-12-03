@@ -1877,8 +1877,23 @@ function renderHyokaPreview(box, ws) {
   const cnt = (f) => recs.filter(f).length;
   const fys = [...new Set(recs.map(fyOf))].sort();
   const noted = recs.filter((r) => r._notes.length);
+  // 会計年度任用年数をシステムの年目と突き合わせる（違う場合は既定でシステムに合わせる）
+  if (!importState.yearsChoice) importState.yearsChoice = {};
+  const choice = importState.yearsChoice;
+  const sysOf = (r) => {
+    const hit = C.findStaffForMeibo(DATA, r);
+    return hit && r.years !== '' ? C.systemCycleYear(DATA, hit.id, fyOf(r)) : null;
+  };
+  const diffs = recs.filter((r) => { const y = sysOf(r); return y != null && y !== r.years; });
+  const adoptOf = (r) => choice[r._row] || 'system';
   box.innerHTML = `
     <h3>取込内容の確認（人事評価の一覧）</h3>
+    ${diffs.length ? `<div class="years-alert">
+      <div class="years-alert-title">⚠ 会計年度任用年数がシステムと違う職員が <strong>${diffs.length}人</strong> います。確認してください。</div>
+      <div>基本的にはシステムの年目が正しいため、<strong>既定では「システムに合わせる」</strong>（ファイルの年数は取り込まない）になっています。ファイルのほうが正しい職員だけ「ファイルに合わせる」を選んでください。どちらに合わせたかは記録され、「年目・任用意向」タブで確認できます。</div>
+      <div class="row-actions"><button type="button" class="btn-small" id="years-all-system">すべてシステムに合わせる</button><button type="button" class="btn-small" id="years-all-file">すべてファイルに合わせる</button>
+        <span class="muted">現在：システムに合わせる ${diffs.filter((r) => adoptOf(r) === 'system').length}人／ファイルに合わせる ${diffs.filter((r) => adoptOf(r) === 'file').length}人</span></div>
+    </div>` : `<p class="success-text">会計年度任用年数は、システムの年目とすべて一致しています（システムに年目がない職員はファイルの年数を入れます）。</p>`}
     <div class="import-summary">
       <div><strong>見出し行：</strong>${res.headerRow + 1}行目／<strong>対象：</strong>${recs.length}人（${fys.map((y) => C.fyLabel(y)).join('・')}）</div>
       <div><strong>見出しの名前で読んだ列</strong>（列の並びが変わっても、見出しの名前が同じなら読めます）：
@@ -1886,7 +1901,7 @@ function renderHyokaPreview(box, ws) {
       ${res.missing.length ? `<div class="warn-text">見つからない列：${res.missing.map(escapeHtml).join('、')}（この情報は取り込みません）</div>` : ''}
       <div class="muted">読まない列：${res.ignored.length ? res.ignored.map(escapeHtml).join('、') : 'なし'}。「総合評価」の列は${res.overallIsGrade ? '評語' : '評価コメント（文章）'}として読みます。</div>
       <div><strong>取り出す情報：</strong>年目 ${cnt((r) => r.years !== '')}人／再度の任用を希望する ${cnt((r) => r.wish === 'yes')}人・希望しない ${cnt((r) => r.wish === 'no')}人・空欄 ${cnt((r) => !r.wish)}人／<strong>退職の意向あり ${cnt((r) => r.retireIntent)}人</strong>${cnt((r) => r.retiredMark) ? `／評価が「退職」${cnt((r) => r.retiredMark)}人` : ''}</div>
-      <div class="muted">会計年度任用年数はその年度の「3年周期の年目」として入れ、その年度の任用の年目にも反映します。希望・退職の意向が空欄の行は、入力済みの内容を消しません。上期と下期の両方がある場合、評語・コメントは下期を優先します。</div>
+      <div class="muted">会計年度任用年数は、システムと一致・システムに年目がない職員はその年度の「3年周期の年目」として入れ（任用の年目にも反映）、システムと違う職員は上で選んだほうに合わせます。希望・退職の意向が空欄の行は、入力済みの内容を消しません。上期と下期の両方がある場合、評語・コメントは下期を優先します。</div>
     </div>
     ${res.skipped.length ? `<details><summary>取り込まない行（${res.skipped.length}件）</summary><ul>${res.skipped.map((x) => `<li>${x.row}行目：${escapeHtml(x.reason)}</li>`).join('')}</ul></details>` : ''}
     ${noted.length ? `<details open><summary>確認が必要な行（${noted.length}件）</summary><ul>${noted.map((r) => `<li>${r._row}行目 ${escapeHtml(r.name)}：${r._notes.map(escapeHtml).join('／')}</li>`).join('')}</ul></details>` : ''}
@@ -1896,16 +1911,24 @@ function renderHyokaPreview(box, ws) {
       const appt = hit ? C.latestAppointmentsOfFy(DATA, fy).find((a) => a.staffId === hit.id) : null;
       const cur = appt ? C.yearInServiceOf(DATA, appt) : null;
       const pfy = r.years !== '' ? fy + Number(DATA.settings.reappointLimit) + 2 - r.years : null;
-      return `<tr class="${r.retireIntent || r.retiredMark || r.wish === 'no' ? 'row-warning' : ''}"><td>${r._row}</td><td>${escapeHtml(r.number)}</td><td>${escapeHtml(r.name)}</td>
+      const sys = sysOf(r);
+      const differs = sys != null && sys !== r.years;
+      return `<tr class="${differs ? 'row-years-diff' : r.retireIntent || r.retiredMark || r.wish === 'no' ? 'row-warning' : ''}"><td>${r._row}</td><td>${escapeHtml(r.number)}</td><td>${escapeHtml(r.name)}</td>
         <td>${escapeHtml(r.dept)}<br><small class="muted">${escapeHtml(r.title)}</small></td><td>${fyShort(fy)}年度 ${escapeHtml(r.period)}</td>
         <td>${r.retiredMark ? '<span class="badge warn">退職</span>' : `${escapeHtml(r.grade || '—')}${r.total !== '' ? `（${r.total}点）` : ''}`}</td>
-        <td>${r.years === '' ? '<span class="muted">空欄</span>' : `<strong>${r.years}年目</strong>${pfy === fy + 1 ? ` <span class="badge warn">${fyShort(pfy)}.4 公募</span>` : ''}${cur != null && cur !== r.years ? `<br><small class="warn-text">登録 ${cur}年目 → ${r.years}年目</small>` : ''}`}</td>
+        <td>${r.years === '' ? '<span class="muted">空欄</span>' : differs
+          ? `<div class="years-diff"><span class="badge error">確認</span> ファイル <strong>${r.years}年目</strong>／システム <strong>${sys}年目</strong></div>
+             <select class="years-choice" data-years-row="${r._row}"><option value="system"${adoptOf(r) === 'system' ? ' selected' : ''}>システムに合わせる（${sys}年目のまま）</option><option value="file"${adoptOf(r) === 'file' ? ' selected' : ''}>ファイルに合わせる（${r.years}年目にする）</option></select>`
+          : `<strong>${r.years}年目</strong>${pfy === fy + 1 ? ` <span class="badge warn">${fyShort(pfy)}.4 公募</span>` : ''}${sys == null ? '<br><small class="muted">システムに年目なし → ファイルの年数を入れる</small>' : '<br><small class="muted">システムと一致</small>'}`}</td>
         <td>${r.wish === 'yes' ? '<span class="badge ok">希望する</span>' : r.wish === 'no' ? '<span class="badge warn">希望しない</span>' : `<span class="muted">${escapeHtml(r.wishRaw || '空欄')}</span>`}</td>
         <td>${r.retireIntent ? `<span class="badge warn">あり</span> <small>${escapeHtml(r.retireText)}</small>` : `<span class="muted">${escapeHtml(r.retireText || 'なし')}</span>`}</td>
         <td>${hit ? `<span class="badge">更新</span>` : '<span class="badge ok">新規</span>'}</td></tr>`;
     }), '取り込む職員がいません。')}
-    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${recs.length ? '' : ' disabled'}>この内容で取り込む</button></div>`;
+    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${recs.length ? '' : ' disabled'}>この内容で取り込む</button>${diffs.length ? `<span class="warn-text">年数が違う${diffs.length}人は、選んだほうに合わせます</span>` : ''}</div>`;
   impEl('btn-import-run').onclick = runImport;
+  box.querySelectorAll('[data-years-row]').forEach((sel) => (sel.onchange = () => { choice[sel.dataset.yearsRow] = sel.value; renderImportPreview(); }));
+  const all = (v) => () => { diffs.forEach((r) => { choice[r._row] = v; }); renderImportPreview(); };
+  if (diffs.length) { impEl('years-all-system').onclick = all('system'); impEl('years-all-file').onclick = all('file'); }
 }
 /** 名簿の採用日を含む任用が未登録の職員（新規採用者の任用登録漏れ） */
 function hiresWithoutAppointment(staffIds) {
@@ -2018,7 +2041,15 @@ function planImport(kind, records, createStaff, apply = false) {
       if (r.period && (r.grade || r.total !== '')) ev.periodGrades = { ...(ev.periodGrades || {}), [r.period]: { grade: r.grade, total: r.total } };
       if (r.wish) { ev.wish = r.wish; out.wish += 1; }
       if (r.retireText) { ev.retireIntent = r.retireIntent; ev.retireText = r.retireText; if (r.retireIntent) out.retire += 1; }
-      if (r.years !== '') {
+      // 会計年度任用年数：システムの年目と違う場合は、選んだほうに合わせる（既定はシステム）。どちらに合わせたかを記録する
+      const sysYear = r.years !== '' ? C.systemCycleYear(target, s.id, fy) : null;
+      const differs = sysYear != null && sysYear !== r.years;
+      const adopt = differs ? ((importState && importState.yearsChoice && importState.yearsChoice[r._row]) || 'system') : 'file';
+      if (differs) {
+        ev.yearsCheck = { file: r.years, system: sysYear, adopted: adopt, at };
+        out.yearsDiff = (out.yearsDiff || []).concat([{ staffId: s.id, name: s.name, fy, file: r.years, system: sysYear, adopted: adopt }]);
+      } else if (r.years !== '') delete ev.yearsCheck;
+      if (r.years !== '' && adopt === 'file') {
         s.cycleYears = { ...(s.cycleYears || {}), [fy]: r.years };
         out.years += 1;
         for (const a of target.appointments) {
@@ -2145,6 +2176,13 @@ function runImport() {
       ${tableHtml(['氏名', '在職期間'], noAppt.map((st) => `<tr><td>${nameLink(st.id)}</td><td>${C.employmentTimeline(st).map((x) => periodText(x, true)).join('<br>')}</td></tr>`), '該当する職員はいません。')}`;
   }
   if (kind === 'hyoka') {
+    const yd = res.yearsDiff || [];
+    if (yd.length) {
+      box.innerHTML += `<div class="years-alert"><div class="years-alert-title">会計年度任用年数がシステムと違った職員（${yd.length}人）</div>
+        ${tableHtml(['氏名', '年度', 'ファイル', 'システム', '合わせた先'], yd.map((x) => `<tr><td>${nameLink(x.staffId)}</td><td>${fyShort(x.fy)}年度</td><td>${x.file}年目</td><td>${x.system}年目</td>
+          <td>${x.adopted === 'system' ? `<span class="badge">システムに合わせた</span>（${x.system}年目のまま）` : `<span class="badge warn">ファイルに合わせた</span>（${x.system}年目 → ${x.file}年目）`}</td></tr>`))}
+        <p class="muted">「年目・任用意向」タブの3年周期の欄にも表示されます。</p></div>`;
+    }
     box.innerHTML += `<p class="muted">年目 ${res.years}人・再度の任用の希望 ${res.wish}人・退職の意向あり ${res.retire}人を取り込みました。「年目・任用意向」タブで確認できます（退職の意向がある職員は翌年度の見込みが「残らない見込み」になります）。</p>`;
   }
   if (kind === 'nensu') {
@@ -2876,6 +2914,7 @@ function renderIntent() {
     ['希望しない', `${cnt((x) => x.ev && x.ev.wish === 'no')}人`],
     ['希望 未確認', `${cnt((x) => !x.ev || !x.ev.wish)}人`, cnt((x) => !x.ev || !x.ev.wish) ? 'warn' : ''],
     ['退職の意向あり', `${cnt((x) => x.ev && x.ev.retireIntent)}人`, cnt((x) => x.ev && x.ev.retireIntent) ? 'warn' : ''],
+    ...(cnt((x) => x.ev && x.ev.yearsCheck) ? [['年数の相違（評価一覧）', `${cnt((x) => x.ev && x.ev.yearsCheck)}人`, 'warn']] : []),
     ['3年目（公募の対象）', `${cnt((x) => x.pfy === fy + 1)}人`, 'info'],
   ]);
   const rows = all.filter((x) => (filter === 'missing' ? !x.ev || !x.ev.recommend || !x.ev.wish : filter === 'third' ? x.pfy === fy + 1 : true));
@@ -2884,7 +2923,7 @@ function renderIntent() {
     ['氏名', '所属・業務内容', '3年周期', '公募年度', '勤続', '人事評価', '再度の任用の可否', '本人の希望・退職の意向', `${fyShort(fy + 1)}年度の見込み`],
     rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}">
       <td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}<br><small class="muted">${escapeHtml(a.title)}・${C.KUBUN_LABEL[C.kubunOf(a)]}</small></td>
-      <td><strong>${year}年目</strong></td>
+      <td><strong>${year}年目</strong>${yearsCheckHtml(ev, year)}</td>
       <td>${pfy === fy + 1 ? `<span class="badge warn">${fyShort(pfy)}.4 公募</span>` : pfy ? `${fyShort(pfy)}.4` : '-'}</td>
       <td>${serviceCell(a)}</td>
       <td>${C.hasGrades(ev) ? `<strong>${escapeHtml(ev.overall || '—')}</strong> ` : '<span class="muted">未入力</span> '}<button class="btn-small" data-eval-open="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button></td>
@@ -2896,6 +2935,13 @@ function renderIntent() {
   const box = document.getElementById('intent-table');
   box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, { [s.dataset.key]: s.value })));
   box.querySelectorAll('[data-eval-open]').forEach((b) => (b.onclick = () => openEvalForm(b.dataset.evalOpen, fy)));
+}
+/** 人事評価の一覧の会計年度任用年数がシステムと違ったときの記録（どちらに合わせたか） */
+function yearsCheckHtml(ev, year) {
+  const c = ev && ev.yearsCheck;
+  if (!c) return '';
+  if (c.adopted === 'file') return `<br><small class="years-note file" title="人事評価の一覧の取込で、ファイルの年数に合わせました">評価一覧に合わせた<br>（元 ${c.system}年目）</small>`;
+  return `<br><small class="years-note" title="人事評価の一覧では${c.file}年目でしたが、システムの年目（${c.system}年目）に合わせました">システムに合わせた<br>（評価一覧 ${c.file}年目）</small>`;
 }
 function exportIntent() {
   const fy = currentFy();
