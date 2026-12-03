@@ -1891,7 +1891,7 @@ function renderHyokaPreview(box, ws) {
       <div class="years-alert-title">⚠ 会計年度任用年数がシステムと違う職員が <strong>${diffs.length}人</strong> います。確認してください。</div>
       <div>基本的にはシステムの年目が正しいため、<strong>既定では「システムに合わせる」</strong>（ファイルの年数は取り込まない）になっています。ファイルのほうが正しい職員だけ「ファイルに合わせる」を選んでください。どちらに合わせたかは記録され、「年目・任用意向」タブで確認できます。</div>
       <div class="row-actions"><button type="button" class="btn-small" id="years-all-system">すべてシステムに合わせる</button><button type="button" class="btn-small" id="years-all-file">すべてファイルに合わせる</button>
-        <span class="muted">現在：システムに合わせる ${diffs.filter((r) => adoptOf(r) === 'system').length}人／ファイルに合わせる ${diffs.filter((r) => adoptOf(r) === 'file').length}人</span></div>
+        <span class="muted" id="years-choice-count"></span></div>
     </div>` : `<p class="success-text">会計年度任用年数は、システムの年目とすべて一致しています（システムに年目がない職員はファイルの年数を入れます）。</p>`}
     <div class="import-summary">
       <div><strong>見出し行：</strong>${res.headerRow + 1}行目／<strong>対象：</strong>${recs.length}人（${fys.map((y) => C.fyLabel(y)).join('・')}）</div>
@@ -1925,9 +1925,18 @@ function renderHyokaPreview(box, ws) {
     }), '取り込む職員がいません。')}
     <div class="row-actions"><button class="btn-primary" id="btn-import-run"${recs.length ? '' : ' disabled'}>この内容で取り込む</button>${diffs.length ? `<span class="warn-text">年数が違う${diffs.length}人は、選んだほうに合わせます</span>` : ''}</div>`;
   impEl('btn-import-run').onclick = runImport;
-  box.querySelectorAll('[data-years-row]').forEach((sel) => (sel.onchange = () => { choice[sel.dataset.yearsRow] = sel.value; renderImportPreview(); }));
-  const all = (v) => () => { diffs.forEach((r) => { choice[r._row] = v; }); renderImportPreview(); };
-  if (diffs.length) { impEl('years-all-system').onclick = all('system'); impEl('years-all-file').onclick = all('file'); }
+  // 選んでも画面を描き直さない（スクロール位置がそのままなので、続けて下の行を選べる）
+  const sels = [...box.querySelectorAll('[data-years-row]')];
+  const updateCount = () => {
+    const el = impEl('years-choice-count');
+    if (!el) return;
+    const nFile = diffs.filter((r) => adoptOf(r) === 'file').length;
+    el.textContent = `現在：システムに合わせる ${diffs.length - nFile}人／ファイルに合わせる ${nFile}人`;
+    sels.forEach((sel) => sel.classList.toggle('chosen-file', sel.value === 'file'));
+  };
+  sels.forEach((sel) => (sel.onchange = () => { choice[sel.dataset.yearsRow] = sel.value; updateCount(); }));
+  const all = (v) => () => { diffs.forEach((r) => { choice[r._row] = v; }); sels.forEach((sel) => { sel.value = v; }); updateCount(); };
+  if (diffs.length) { impEl('years-all-system').onclick = all('system'); impEl('years-all-file').onclick = all('file'); updateCount(); }
 }
 /** 名簿の採用日を含む任用が未登録の職員（新規採用者の任用登録漏れ） */
 function hiresWithoutAppointment(staffIds) {

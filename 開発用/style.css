@@ -697,6 +697,7 @@ tbody tr.row-years-diff { background: var(--error-bg); }
 tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger); }
 .years-diff { white-space: nowrap; margin-bottom: 4px; }
 .years-choice { font-size: 13px; padding: 4px 6px; border: 1px solid var(--danger); border-radius: 6px; background: #fff; max-width: 100%; }
+.years-choice.chosen-file { border-color: var(--warning-border); background: var(--warning-bg); font-weight: 600; }
 .badge.error { background: var(--danger); color: #fff; }
 .years-note { color: #4b5563; line-height: 1.3; display: inline-block; margin-top: 2px; }
 .years-note.file { color: var(--danger); }
