@@ -1109,10 +1109,11 @@ test('3年周期の年目を手で直す：任用と年度ごとの年数をそ�
   const d = baseData();
   d.staff.push({ id: 's2', number: '1002', name: '架空 太郎' });
   const a = appt({ staffId: 's2', type: 'full', payType: 'monthly', yearInService: 2, recruitMethod: 'reappoint' });
-  const n = appt({ staffId: 's2', type: 'full', payType: 'monthly', start: '2027-04-01', end: '2028-03-31', fiscalYear: 2027, yearInService: 3 });
+  const n = appt({ staffId: 's2', type: 'full', payType: 'monthly', start: '2027-04-01', end: '2028-03-31', fiscalYear: 2027, yearInService: 3, recruitMethod: 'reappoint' });
   d.appointments.push(a, n);
   let r = C.setCycleYear(d, 's2', 2026, 1, '2026-12-03T00:00:00Z');
-  assert.deepStrictEqual([r.changed, r.from, r.to, r.nextAppts.length], [true, 2, 1, 1]);
+  assert.deepStrictEqual([r.changed, r.from, r.to, r.updatedNext.length], [true, 2, 1, 1]);
+  assert.deepStrictEqual([n.yearInService, n.recruitMethod], [2, 'reappoint']);
   assert.deepStrictEqual([a.yearInService, a.recruitMethod, C.yearInServiceOf(d, a)], [1, 'public', 1]);
   assert.strictEqual(d.staff[1].cycleYears[2026], 1);
   assert.deepStrictEqual(d.staff[1].cycleYearsManual[2026], { from: 2, to: 1, at: '2026-12-03T00:00:00Z' });
@@ -1123,4 +1124,32 @@ test('3年周期の年目を手で直す：任用と年度ごとの年数をそ�
   C.setCycleYear(d, 's2', 2026, 2);
   assert.strictEqual(d.staff[1].cycleYearsManual[2026], undefined);
   assert.strictEqual(C.setCycleYear(d, 's2', 2026, 2).changed, false);
+});
+
+test('3年周期を直すと翌年度以降の任用の年目も直る（3年目なら翌年度は公募の1年目）', () => {
+  const d = baseData();
+  const mk = (fy, y, m) => appt({ type: 'full', payType: 'monthly', start: `${fy}-04-01`, end: `${fy + 1}-03-31`, fiscalYear: fy, yearInService: y, recruitMethod: m });
+  const a = mk(2026, 2, 'reappoint');
+  const n1 = mk(2027, 3, 'reappoint');
+  const n2 = mk(2028, 1, 'public');
+  d.appointments.push(a, n1, n2);
+  // 2年目→1年目：翌年度 3→2、翌々年度は公募1年目→再度の任用3年目
+  let r = C.setCycleYear(d, 's1', 2026, 1, null, d.settings);
+  assert.deepStrictEqual([n1.yearInService, n1.recruitMethod, n2.yearInService, n2.recruitMethod], [2, 'reappoint', 3, 'reappoint']);
+  assert.deepStrictEqual(r.updatedNext.map((x) => [x.fy, x.from, x.to]), [[2027, 3, 2], [2028, 1, 3]]);
+  // 1年目→3年目：翌年度は公募の1年目、翌々年度は2年目
+  r = C.setCycleYear(d, 's1', 2026, 3, null, d.settings);
+  assert.deepStrictEqual([n1.yearInService, n1.recruitMethod, n2.yearInService, n2.recruitMethod], [1, 'public', 2, 'reappoint']);
+  // 手で別の値にした翌年度の任用は変えずに知らせる
+  n1.yearInService = 2; n1.recruitMethod = 'reappoint';
+  r = C.setCycleYear(d, 's1', 2026, 2, null, d.settings);
+  assert.deepStrictEqual([n1.yearInService, r.updatedNext.length, r.skippedNext.map((x) => [x.fy, x.year])], [2, 0, [[2027, 2]]]);
+  // 年目が空欄（自動計算）の翌年度の任用：3年目にしたら公募の1年目にする
+  const d2 = baseData();
+  const b = mk(2026, 2, 'reappoint');
+  const m1 = mk(2027, '', 'reappoint');
+  d2.appointments.push(b, m1);
+  assert.strictEqual(C.yearInServiceOf(d2, m1), 3);
+  C.setCycleYear(d2, 's1', 2026, 3, null, d2.settings);
+  assert.deepStrictEqual([m1.yearInService, m1.recruitMethod, C.yearInServiceOf(d2, m1)], [1, 'public', 1]);
 });

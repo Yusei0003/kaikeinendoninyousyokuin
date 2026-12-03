@@ -2106,13 +2106,19 @@
    * その年度の任用（取消以外）の年目と、職員の年度ごとの年数をそろえ、直した記録（元の年目・日時）を残す。
    * 戻り値：{ changed, from, to, nextAppts }（nextAppts は翌年度に登録済みの任用。年目の確認用）
    */
-  function setCycleYear(data, staffId, fy, year, atISO) {
+  function setCycleYear(data, staffId, fy, year, atISO, settings) {
     const to = Number(year);
     const st = staffOf(data, staffId);
     if (!st || !(to > 0)) return { changed: false };
+    const limit = Number(((settings || data.settings || {}).reappointLimit) ?? 2);
     const from = systemCycleYear(data, staffId, fy);
-    const appts = data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy));
-    if (from === to && appts.every((a) => Number(a.yearInService) === to)) return { changed: false, from, to };
+    const apptsOf = (y) => data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(y))
+      .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    const appts = apptsOf(fy);
+    // 翌年度以降の任用：直す前の年目（自動計算を含む）を先に控えておく
+    const later = [];
+    for (let y = Number(fy) + 1; apptsOf(y).length; y++) later.push({ fy: y, appts: apptsOf(y).map((a) => ({ a, year: yearInServiceOf(data, a) })) });
+    if (from === to && appts.every((a) => Number(a.yearInService) === to)) return { changed: false, from, to, updatedNext: [], skippedNext: [] };
     for (const a of appts) {
       a.yearInService = to;
       a.recruitMethod = to >= 2 ? 'reappoint' : 'public';
@@ -2125,8 +2131,38 @@
     if (orig === to) delete manual[fy];
     else manual[fy] = { from: orig, to, at: atISO || new Date().toISOString() };
     st.cycleYearsManual = manual;
-    const nextAppts = data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy) + 1);
-    return { changed: true, from, to, nextAppts };
+    // 翌年度以降の任用の年目も直す：前年度が上限（3年目）なら公募の1年目、それ以外は前年度＋1の再度の任用。
+    // 直す前の年目から決まるとおりに入っている任用だけ直す（手で別の値にしたものは変えずに知らせる）
+    const expected = (y) => (y > limit ? { method: 'public', year: 1 } : { method: 'reappoint', year: y + 1 });
+    const updatedNext = [];
+    const skippedNext = [];
+    let prevOld = from;
+    let prevNew = to;
+    for (const g of later) {
+      const expOld = prevOld ? expected(prevOld) : null;
+      const expNew = expected(prevNew);
+      let nextOld = null;
+      let nextNew = null;
+      for (const { a, year: before } of g.appts) {
+        const matches = expOld && before === expOld.year && (!a.recruitMethod || a.recruitMethod === expOld.method);
+        if (matches) {
+          if (before !== expNew.year || a.recruitMethod !== expNew.method) {
+            a.yearInService = expNew.year;
+            a.recruitMethod = expNew.method;
+            updatedNext.push({ appt: a, fy: g.fy, from: before, to: expNew.year, method: expNew.method });
+          }
+          if (nextNew == null) { nextOld = before; nextNew = expNew.year; }
+        } else {
+          skippedNext.push({ appt: a, fy: g.fy, year: before, expected: expNew.year });
+          if (nextNew == null) { nextOld = before; nextNew = before; }
+        }
+      }
+      if (st.cycleYears && st.cycleYears[g.fy] != null && nextNew != null && nextOld !== nextNew) st.cycleYears = { ...st.cycleYears, [g.fy]: nextNew };
+      if (nextOld === nextNew) break; // それより先は変わらない
+      prevOld = nextOld;
+      prevNew = nextNew;
+    }
+    return { changed: true, from, to, updatedNext, skippedNext };
   }
   /** 再度の任用の希望：希望する→yes、希望しない→no、空欄→''（不明な書き方は raw のまま返す） */
   function parseWish(v) {

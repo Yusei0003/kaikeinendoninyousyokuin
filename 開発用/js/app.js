@@ -52,7 +52,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 2800);
+  showToast._t = setTimeout(() => el.classList.remove('show'), Math.min(9000, Math.max(2800, String(msg).length * 80)));
 }
 function downloadBlob(filename, blob) {
   const url = URL.createObjectURL(blob);
@@ -2975,13 +2975,16 @@ function renderIntent() {
   box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, { [s.dataset.key]: s.value })));
   box.querySelectorAll('[data-cycle-staff]').forEach((sel) => (sel.onchange = () => {
     const sid = sel.dataset.cycleStaff;
-    const res = C.setCycleYear(DATA, sid, fy, Number(sel.value));
+    const res = C.setCycleYear(DATA, sid, fy, Number(sel.value), null, DATA.settings);
     if (!res.changed) return;
     saveData();
     const y = window.scrollY;
     renderAll();
     window.scrollTo(0, y);
-    const next = (res.nextAppts || []).length ? `　※${fyShort(fy + 1)}年度の任用が登録済みです。翌年度の年目も確認してください。` : '';
+    const upd = (res.updatedNext || []).map((x) => `${fyShort(x.fy)}年度 ${x.from}年目→${x.to}年目${x.method === 'public' ? '（公募）' : ''}`);
+    const skip = (res.skippedNext || []).map((x) => `${fyShort(x.fy)}年度（${x.year}年目のまま）`);
+    const next = (upd.length ? `　翌年度以降の任用も直しました：${upd.join('、')}。` : '')
+      + (skip.length ? `　※手で入れた年目のため変えていません：${skip.join('、')}。任用一覧で確認してください。` : '');
     showToast(`${staffName(sid)}：${fyShort(fy)}年度の年目を ${res.from || '-'}年目 → ${res.to}年目 に直しました。${next}`);
   }));
   box.querySelectorAll('[data-eval-open]').forEach((b) => (b.onclick = () => openEvalForm(b.dataset.evalOpen, fy)));

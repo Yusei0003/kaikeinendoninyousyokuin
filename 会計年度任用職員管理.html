@@ -863,7 +863,7 @@ select.intent-select.wish-empty { border: 2px solid var(--danger); background: v
           <button class="btn-secondary" id="btn-intent-export">Excelに書き出す</button>
         </div>
       </div>
-      <p class="hint">対象年度に任用のある<strong>フルタイム・パート（月額）</strong>の職員（パートの日額・時間額は対象外）について、3年周期の何年目か・勤続・公募年度を確認し（<strong>年目が違うときは「3年周期」の欄で選び直せます</strong>。その年度の任用の年目も直り、「手で修正（元 ○年目）」と表示）、<strong>再度の任用の可否は年目で判定</strong>します（3年目でなければ「可」、3年目は「不可」で翌年度は公募）。<strong>本人の希望</strong>はその場で選んで入力できます（選ぶと自動で保存。未回答は赤、希望しないは黄色で表示）。（市マニュアル第Ⅷ章2では、再度の任用は人事評価の結果と本人の希望により判断するとされています。評語は参考として表示します。）3年目の職員は翌年度は公募の対象です（本人の応募は可）。</p>
+      <p class="hint">対象年度に任用のある<strong>フルタイム・パート（月額）</strong>の職員（パートの日額・時間額は対象外）について、3年周期の何年目か・勤続・公募年度を確認し（<strong>年目が違うときは「3年周期」の欄で選び直せます</strong>。その年度と翌年度以降の任用の年目も直り、「手で修正（元 ○年目）」と表示）、<strong>再度の任用の可否は年目で判定</strong>します（3年目でなければ「可」、3年目は「不可」で翌年度は公募）。<strong>本人の希望</strong>はその場で選んで入力できます（選ぶと自動で保存。未回答は赤、希望しないは黄色で表示）。（市マニュアル第Ⅷ章2では、再度の任用は人事評価の結果と本人の希望により判断するとされています。評語は参考として表示します。）3年目の職員は翌年度は公募の対象です（本人の応募は可）。</p>
       <p class="import-source-note">「人事評価の一覧を取り込む」で、会計年度任用年数・本人の希望（再度の任用）・退職の意向をまとめて入れられます。<strong>注意：人事評価の一覧（「会計年度任用職員_評価一覧」のExcel）は、係長からもらってください。</strong></p>
       <div id="intent-summary" class="mini-stats"></div>
       <p class="muted" id="intent-excluded"></p>
@@ -3293,13 +3293,19 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
    * その年度の任用（取消以外）の年目と、職員の年度ごとの年数をそろえ、直した記録（元の年目・日時）を残す。
    * 戻り値：{ changed, from, to, nextAppts }（nextAppts は翌年度に登録済みの任用。年目の確認用）
    */
-  function setCycleYear(data, staffId, fy, year, atISO) {
+  function setCycleYear(data, staffId, fy, year, atISO, settings) {
     const to = Number(year);
     const st = staffOf(data, staffId);
     if (!st || !(to > 0)) return { changed: false };
+    const limit = Number(((settings || data.settings || {}).reappointLimit) ?? 2);
     const from = systemCycleYear(data, staffId, fy);
-    const appts = data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy));
-    if (from === to && appts.every((a) => Number(a.yearInService) === to)) return { changed: false, from, to };
+    const apptsOf = (y) => data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(y))
+      .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    const appts = apptsOf(fy);
+    // 翌年度以降の任用：直す前の年目（自動計算を含む）を先に控えておく
+    const later = [];
+    for (let y = Number(fy) + 1; apptsOf(y).length; y++) later.push({ fy: y, appts: apptsOf(y).map((a) => ({ a, year: yearInServiceOf(data, a) })) });
+    if (from === to && appts.every((a) => Number(a.yearInService) === to)) return { changed: false, from, to, updatedNext: [], skippedNext: [] };
     for (const a of appts) {
       a.yearInService = to;
       a.recruitMethod = to >= 2 ? 'reappoint' : 'public';
@@ -3312,8 +3318,38 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     if (orig === to) delete manual[fy];
     else manual[fy] = { from: orig, to, at: atISO || new Date().toISOString() };
     st.cycleYearsManual = manual;
-    const nextAppts = data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy) + 1);
-    return { changed: true, from, to, nextAppts };
+    // 翌年度以降の任用の年目も直す：前年度が上限（3年目）なら公募の1年目、それ以外は前年度＋1の再度の任用。
+    // 直す前の年目から決まるとおりに入っている任用だけ直す（手で別の値にしたものは変えずに知らせる）
+    const expected = (y) => (y > limit ? { method: 'public', year: 1 } : { method: 'reappoint', year: y + 1 });
+    const updatedNext = [];
+    const skippedNext = [];
+    let prevOld = from;
+    let prevNew = to;
+    for (const g of later) {
+      const expOld = prevOld ? expected(prevOld) : null;
+      const expNew = expected(prevNew);
+      let nextOld = null;
+      let nextNew = null;
+      for (const { a, year: before } of g.appts) {
+        const matches = expOld && before === expOld.year && (!a.recruitMethod || a.recruitMethod === expOld.method);
+        if (matches) {
+          if (before !== expNew.year || a.recruitMethod !== expNew.method) {
+            a.yearInService = expNew.year;
+            a.recruitMethod = expNew.method;
+            updatedNext.push({ appt: a, fy: g.fy, from: before, to: expNew.year, method: expNew.method });
+          }
+          if (nextNew == null) { nextOld = before; nextNew = expNew.year; }
+        } else {
+          skippedNext.push({ appt: a, fy: g.fy, year: before, expected: expNew.year });
+          if (nextNew == null) { nextOld = before; nextNew = before; }
+        }
+      }
+      if (st.cycleYears && st.cycleYears[g.fy] != null && nextNew != null && nextOld !== nextNew) st.cycleYears = { ...st.cycleYears, [g.fy]: nextNew };
+      if (nextOld === nextNew) break; // それより先は変わらない
+      prevOld = nextOld;
+      prevNew = nextNew;
+    }
+    return { changed: true, from, to, updatedNext, skippedNext };
   }
   /** 再度の任用の希望：希望する→yes、希望しない→no、空欄→''（不明な書き方は raw のまま返す） */
   function parseWish(v) {
@@ -4164,7 +4200,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 2800);
+  showToast._t = setTimeout(() => el.classList.remove('show'), Math.min(9000, Math.max(2800, String(msg).length * 80)));
 }
 function downloadBlob(filename, blob) {
   const url = URL.createObjectURL(blob);
@@ -7087,13 +7123,16 @@ function renderIntent() {
   box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, { [s.dataset.key]: s.value })));
   box.querySelectorAll('[data-cycle-staff]').forEach((sel) => (sel.onchange = () => {
     const sid = sel.dataset.cycleStaff;
-    const res = C.setCycleYear(DATA, sid, fy, Number(sel.value));
+    const res = C.setCycleYear(DATA, sid, fy, Number(sel.value), null, DATA.settings);
     if (!res.changed) return;
     saveData();
     const y = window.scrollY;
     renderAll();
     window.scrollTo(0, y);
-    const next = (res.nextAppts || []).length ? `　※${fyShort(fy + 1)}年度の任用が登録済みです。翌年度の年目も確認してください。` : '';
+    const upd = (res.updatedNext || []).map((x) => `${fyShort(x.fy)}年度 ${x.from}年目→${x.to}年目${x.method === 'public' ? '（公募）' : ''}`);
+    const skip = (res.skippedNext || []).map((x) => `${fyShort(x.fy)}年度（${x.year}年目のまま）`);
+    const next = (upd.length ? `　翌年度以降の任用も直しました：${upd.join('、')}。` : '')
+      + (skip.length ? `　※手で入れた年目のため変えていません：${skip.join('、')}。任用一覧で確認してください。` : '');
     showToast(`${staffName(sid)}：${fyShort(fy)}年度の年目を ${res.from || '-'}年目 → ${res.to}年目 に直しました。${next}`);
   }));
   box.querySelectorAll('[data-eval-open]').forEach((b) => (b.onclick = () => openEvalForm(b.dataset.evalOpen, fy)));
