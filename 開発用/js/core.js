@@ -266,6 +266,9 @@
     else { rec.type = 'part'; rec.payType = String(kubun).replace('part_', '') || 'monthly'; }
     return rec;
   }
+  /** 「年目・任用意向」の対象：フルタイム・パート（月額）だけ（日額・時間額は対象外） */
+  const INTENT_KUBUN = ['full', 'part_monthly'];
+  function isIntentTarget(a) { return INTENT_KUBUN.includes(kubunOf(a)); }
   function hoursOf(a) { const h = Number(a.weeklyHours); return a.weeklyHours !== '' && a.weeklyHours != null && h > 0 ? h : null; }
 
   /** 任用期間の月数（端数切捨て）。例：4/1〜3/31＝12、4/1〜9/30＝6 */
@@ -2590,7 +2593,7 @@
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,

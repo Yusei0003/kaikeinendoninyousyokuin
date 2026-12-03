@@ -1054,3 +1054,11 @@ test('再度の任用の可否は年目で決まる（3年目は不可）・希�
   assert.deepStrictEqual([C.reappointEligibility(d, a, d.settings).ok, C.continuationStatus(d, a, d.settings).code], [false, 'public']);
   assert.strictEqual(C.buildNextYearPlan(d, 2026, d.settings)[0].recommend, false);
 });
+
+test('年目・任用意向の対象はフルタイム・パート（月額）だけ', () => {
+  assert.strictEqual(C.isIntentTarget({ type: 'full', payType: 'monthly' }), true);
+  assert.strictEqual(C.isIntentTarget({ type: 'part', payType: 'monthly' }), true);
+  assert.strictEqual(C.isIntentTarget({ type: 'part' }), true);
+  assert.strictEqual(C.isIntentTarget({ type: 'part', payType: 'hourly' }), false);
+  assert.strictEqual(C.isIntentTarget({ type: 'part', payType: 'daily' }), false);
+});

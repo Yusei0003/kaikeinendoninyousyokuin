@@ -2931,7 +2931,10 @@ function renderIntent() {
   const fy = currentFy();
   document.getElementById('intent-title').textContent = `${fyShort(fy)}年度の職員：年目・再度の任用の可否・本人の希望`;
   const filter = document.getElementById('intent-filter').value;
-  const all = sortByDept(C.latestAppointmentsOfFy(DATA, fy)).map((a) => {
+  // 対象はフルタイム・パート（月額）だけ（日額・時間額は除く）
+  const fyAppts = C.latestAppointmentsOfFy(DATA, fy);
+  const excluded = fyAppts.filter((a) => !C.isIntentTarget(a));
+  const all = sortByDept(fyAppts.filter(C.isIntentTarget)).map((a) => {
     const ev = C.evaluationFor(DATA, a.staffId, fy);
     return { a, ev, year: C.yearInServiceOf(DATA, a), pfy: C.publicRecruitFy(DATA, a, DATA.settings), st: C.continuationStatus(DATA, a, DATA.settings), elig: C.reappointEligibility(DATA, a, DATA.settings) };
   });
@@ -2947,6 +2950,12 @@ function renderIntent() {
     ...(cnt((x) => x.ev && x.ev.yearsCheck) ? [['年数の相違（評価一覧）', `${cnt((x) => x.ev && x.ev.yearsCheck)}人`, 'warn']] : []),
     ['3年目（公募の対象）', `${cnt((x) => x.pfy === fy + 1)}人`, 'info'],
   ]);
+  const exNote = document.getElementById('intent-excluded');
+  if (exNote) {
+    const by = {};
+    excluded.forEach((a) => { const k = C.KUBUN_LABEL[C.kubunOf(a)]; by[k] = (by[k] || 0) + 1; });
+    exNote.textContent = excluded.length ? `対象外：${Object.entries(by).map(([k, n]) => `${k} ${n}人`).join('・')}（この画面はフルタイム・パート（月額）だけが対象です）` : '';
+  }
   const rows = all.filter((x) => (filter === 'missing' ? !x.ev || !x.ev.wish : filter === 'third' ? x.pfy === fy + 1 : true));
   const sel = (sid, key, cur, labels) => `<select class="result-select intent-select${cur ? '' : ' empty'}" data-intent="${sid}" data-key="${key}">${Object.entries(labels).map(([v, l]) => `<option value="${v}"${(cur || '') === v ? ' selected' : ''}>${v === '' ? l || '未入力' : l}</option>`).join('')}</select>`;
   document.getElementById('intent-table').innerHTML = tableHtml(
@@ -2976,7 +2985,7 @@ function yearsCheckHtml(ev, year) {
 function exportIntent() {
   const fy = currentFy();
   const rows = [['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '退職の意向', '翌年度の見込み']];
-  for (const a of sortByDept(C.latestAppointmentsOfFy(DATA, fy))) {
+  for (const a of sortByDept(C.latestAppointmentsOfFy(DATA, fy).filter(C.isIntentTarget))) {
     const s = staffById(a.staffId) || {};
     const ev = C.evaluationFor(DATA, a.staffId, fy);
     const pfy = C.publicRecruitFy(DATA, a, DATA.settings);
