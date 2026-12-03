@@ -1347,15 +1347,13 @@
       if (already) { recommend = false; reasons.push(`${fyLabel(nextFy)}の任用が登録済み`); }
       if (base.retireType) { recommend = false; reasons.push(`退職登録済み（${RETIRE_LABEL[base.retireType] || base.retireType}）`); }
       // 再度の任用は、人事評価の結果に基づく可否と本人の希望による（市マニュアル第Ⅷ章2・申送事項）
-      if (!ev || !ev.recommend) { recommend = false; reasons.push('再度の任用の可否が未入力'); }
-      else if (ev.recommend === 'no') { recommend = false; reasons.push('再度の任用：不可'); }
-      else if (ev.recommend === 'hold') { recommend = false; reasons.push('再度の任用：要検討'); }
       if (ev && ev.retireIntent) { recommend = false; reasons.push('退職の意向あり'); }
       if (!ev || !ev.wish) { recommend = false; reasons.push('本人の希望が未確認'); }
       else if (ev.wish === 'no') { recommend = false; reasons.push('本人が再度の任用を希望していない'); }
       if (!hasGrades(ev)) reasons.push(`${fyLabel(fy)}の人事評価（評語）が未入力`);
       else if (ev.overall && !settings.reappointGrades.includes(ev.overall)) {
-        recommend = false; reasons.push(`総合評価 ${ev.overall}（推薦基準：${settings.reappointGrades.join('・')}）`);
+        // 再度の任用の可否は年目で決めるため、評語は参考として知らせるだけ
+        reasons.push(`参考：総合評価 ${ev.overall}`);
       }
       const n = draft.yearInService - 1;
       const limit = settings.reappointLimit;
@@ -1385,12 +1383,23 @@
     public: '公募の対象（本人の応募は可）',
     leave_expected: '残らない見込み',
     leave: '残らない（退職登録済み）',
-    undecided: '未定（可否・希望の入力待ち）',
+    undecided: '未定（本人の希望が未回答）',
   };
   /**
    * fy 年度の職員が翌年度に残るかどうか。
-   * 優先順：翌年度の任用登録 → 退職登録 → 不可・希望しない → 3年目（公募） → 可かつ希望する → 未定
+   * 優先順：翌年度の任用登録 → 退職登録 → 退職の意向・希望しない → 3年目（公募） → 希望する（3年目でなければ再度の任用は可） → 未定
    */
+  /**
+   * 再度の任用の可否：3年周期の年目で決める（公募によらない再度の任用は連続2回まで＝3年目は不可で公募）。
+   * 返り値：{ ok, year, maxYear, label, reason }
+   */
+  function reappointEligibility(data, appt, settings) {
+    const limit = settings.reappointLimit;
+    const maxYear = limit == null || limit === '' ? Infinity : Number(limit) + 1;
+    const year = yearInServiceOf(data, appt);
+    const ok = year < maxYear;
+    return { ok, year, maxYear, label: ok ? '可' : '不可', reason: ok ? `${year}年目` : `${year}年目のため公募（再度の任用は不可）` };
+  }
   function continuationStatus(data, appt, settings) {
     const fy = fiscalYearOf(appt.start);
     const nextFy = fy + 1;
@@ -1402,11 +1411,10 @@
     if (ev && ev.retireIntent) return mk('leave_expected', '退職の意向あり');
     if (ev && ev.retiredMark) return mk('leave_expected', '人事評価の一覧で「退職」');
     if (ev && ev.wish === 'no') return mk('leave_expected', '本人が希望しない');
-    if (ev && ev.recommend === 'no') return mk('leave_expected', '再度の任用：不可');
     if (publicRecruitFy(data, appt, settings) === nextFy) return mk('public', `${yearInServiceOf(data, appt)}年目のため${toWarekiShort(fiscalYearStart(nextFy))}は公募`);
-    if (ev && ev.recommend === 'yes' && ev.wish === 'yes') return mk('stay_expected');
-    const missing = [!ev || !ev.recommend ? '可否' : '', !ev || !ev.wish ? '希望' : '', ev && ev.recommend === 'hold' ? '可否が要検討' : ''].filter(Boolean);
-    return mk('undecided', missing.join('・'));
+    // 3年目でなければ再度の任用は可。本人が希望すれば残る見込み
+    if (ev && ev.wish === 'yes') return mk('stay_expected');
+    return mk('undecided');
   }
   /**
    * 翌年度に公募が必要となる見込みの職（現職者が残らない・残らない見込み・3年目）。
@@ -2598,7 +2606,7 @@
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
     evaluationFor, hasGrades, suggestOverall, missingEvaluations, buildNextYearPlan,
-    RETIRE_LABEL, CONTINUATION_LABEL, latestAppointmentsOfFy, continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
+    reappointEligibility, RETIRE_LABEL, CONTINUATION_LABEL, latestAppointmentsOfFy, continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
     applicantTotal, rankApplicants,
     KAMOKU_FIELDS, normBudget, deptShort, kamokuKey, parseKamoku, kamokuOfFy, importKamoku, copyKamoku, kamokuOfAppointment, appointmentsOfKamoku, kamokuApplies,
     YEAR_END_NOTICES, YEAR_END_SRC, insuranceNa, isClosedDay, toBusinessDay, yearEndNoticeDates, yearEndStepDate, ensureYearEnd, yearEndTargets, yearEndView, yearEndState,

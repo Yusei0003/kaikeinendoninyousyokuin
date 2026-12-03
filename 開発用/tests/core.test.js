@@ -1037,3 +1037,20 @@ test('システムの年目（人事評価の一覧の会計年度任用年数�
   d.appointments.push(appt({ yearInService: 3 }));
   assert.strictEqual(C.systemCycleYear(d, 's1', 2026), 3);
 });
+
+test('再度の任用の可否は年目で決まる（3年目は不可）・希望で見込みが決まる', () => {
+  const d = baseData();
+  const a = appt({ id: 'a', yearInService: 2 });
+  d.appointments.push(a);
+  assert.deepStrictEqual([C.reappointEligibility(d, a, d.settings).ok, C.reappointEligibility(d, a, d.settings).label], [true, '可']);
+  assert.strictEqual(C.continuationStatus(d, a, d.settings).code, 'undecided');
+  d.evaluations.push({ id: 'e', staffId: 's1', fiscalYear: 2026, overall: 'C', wish: 'yes' });
+  // 可否の入力がなくても、2年目で本人が希望すれば残る見込み。評語Cは参考として知らせるだけ
+  assert.strictEqual(C.continuationStatus(d, a, d.settings).code, 'stay_expected');
+  const plan = C.buildNextYearPlan(d, 2026, d.settings)[0];
+  assert.strictEqual(plan.recommend, true);
+  assert.ok(plan.reasons.includes('参考：総合評価 C'));
+  a.yearInService = 3;
+  assert.deepStrictEqual([C.reappointEligibility(d, a, d.settings).ok, C.continuationStatus(d, a, d.settings).code], [false, 'public']);
+  assert.strictEqual(C.buildNextYearPlan(d, 2026, d.settings)[0].recommend, false);
+});

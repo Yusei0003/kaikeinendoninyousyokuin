@@ -713,6 +713,10 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
 .badge.error { background: var(--danger); color: #fff; }
 .years-note { color: #4b5563; line-height: 1.3; display: inline-block; margin-top: 2px; }
 .years-note.file { color: var(--danger); }
+/* 本人の希望：希望する＝普通、希望しない＝少し目立つ、未回答＝目立つ */
+select.intent-select.wish-yes { border-color: var(--border); background: #fff; }
+select.intent-select.wish-no { border-color: var(--warning-border); background: var(--warning-bg); }
+select.intent-select.wish-empty { border: 2px solid var(--danger); background: var(--error-bg); color: var(--danger); font-weight: 700; }
 
 </style>
 </head>
@@ -827,7 +831,7 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
           </select>
           <label class="checkbox-label inline"><input type="checkbox" id="appoint-issue-only"> 要確認のみ</label>
           <button class="btn-primary" id="btn-appoint-add">任用を登録</button>
-          <button class="btn-secondary" id="btn-appoint-next" title="「再度の任用」タブで、可否が「可」・本人が「希望する」職員の翌年度の任用をまとめて作ります">翌年度の任用をまとめて作成</button>
+          <button class="btn-secondary" id="btn-appoint-next" title="「再度の任用」タブで、3年目でなく本人が「希望する」職員の翌年度の任用をまとめて作ります">翌年度の任用をまとめて作成</button>
           <button class="btn-secondary" id="btn-appoint-import">任用を取り込む</button>
           <button class="btn-secondary" id="btn-appoint-export">任用一覧（様式）で書き出す</button>
         </div>
@@ -845,13 +849,13 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
         <div class="row-actions">
           <select id="intent-filter">
             <option value="">すべて</option>
-            <option value="missing">可否・希望が未入力</option>
+            <option value="missing">本人の希望が未回答</option>
             <option value="third">3年目（公募の対象）</option>
           </select>
           <button class="btn-secondary" id="btn-intent-export">Excelに書き出す</button>
         </div>
       </div>
-      <p class="hint">対象年度に任用のある職員について、3年周期の何年目か・勤続・公募年度を確認し、<strong>再度の任用の可否</strong>と<strong>本人の希望</strong>をその場で選んで入力できます（選ぶと自動で保存）。再度の任用は人事評価の結果と本人の希望により判断します（市マニュアル第Ⅷ章2・申送事項）。3年目の職員は翌年度は公募の対象です（本人の応募は可）。</p>
+      <p class="hint">対象年度に任用のある職員について、3年周期の何年目か・勤続・公募年度を確認し、<strong>再度の任用の可否は年目で判定</strong>します（3年目でなければ「可」、3年目は「不可」で翌年度は公募）。<strong>本人の希望</strong>はその場で選んで入力できます（選ぶと自動で保存。未回答は赤、希望しないは黄色で表示）。（市マニュアル第Ⅷ章2では、再度の任用は人事評価の結果と本人の希望により判断するとされています。評語は参考として表示します。）3年目の職員は翌年度は公募の対象です（本人の応募は可）。</p>
       <div id="intent-summary" class="mini-stats"></div>
       <div id="intent-table"></div>
     </div>
@@ -887,7 +891,7 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
           <button class="btn-primary" id="btn-reappoint-register">チェックした職員を翌年度に登録</button>
         </div>
       </div>
-      <p class="hint">「年目・任用意向」で入力した可否と本人の希望、3年周期の年目をもとに、翌年度に公募によらず再度の任用を行う職員の一覧を作ります。可否が「可」・本人が「希望する」・4年目にならない職員が対象です。登録すると翌年度の任用一覧に前年度の条件を引き継いだ任用ができます。社会保険・雇保／退手・切替時期・支給日・期末手当・年休は翌年度の判定で入ります（備考は引き継ぎません）。内容を確かめてから登録したいときは各行の「内容を見て登録」、登録後は「編集」で直せます。</p>
+      <p class="hint">「年目・任用意向」で入力した本人の希望と、3年周期の年目（3年目でなければ再度の任用は可）をもとに、翌年度に公募によらず再度の任用を行う職員の一覧を作ります。可否が「可」・本人が「希望する」・4年目にならない職員が対象です。登録すると翌年度の任用一覧に前年度の条件を引き継いだ任用ができます。社会保険・雇保／退手・切替時期・支給日・期末手当・年休は翌年度の判定で入ります（備考は引き継ぎません）。内容を確かめてから登録したいときは各行の「内容を見て登録」、登録後は「編集」で直せます。</p>
       <div id="reappoint-summary" class="mini-stats"></div>
       <h3>再度の任用の対象</h3>
       <div id="reappoint-list"></div>
@@ -971,7 +975,7 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
           <button class="btn-secondary" id="btn-eval-export">Excelに書き出す</button>
         </div>
       </div>
-      <p class="hint">対象年度に任用のある職員が一覧に出ます。評価結果は次年度の再度の任用案の判定に使われます（推薦とする総合評価は「設定」で変更できます）。</p>
+      <p class="hint">対象年度に任用のある職員が一覧に出ます。再度の任用の可否は年目で判定します（3年目でなければ可、3年目は不可で公募）。評語は再度の任用の一覧に参考として表示します。</p>
       <div id="eval-table"></div>
     </div>
   </section>
@@ -1115,9 +1119,9 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
         <li><strong>採用があったとき</strong>：人事システムの職員名簿を「Excel取込」で読み込むと、新規採用者が職員台帳に入り、「任用を登録」から名簿の所属・職名・採用日で任用を登録できます。</li>
         <li><strong>職員台帳</strong>：職員の一覧です。氏名を押すと経歴（働き始め、勤続、年度ごとの所属・職名と変更点、人事評価、応募歴）を確認できます。</li>
         <li><strong>任用一覧</strong>（起動時の画面）：総務課の任用一覧と同じ項目で年度ごとの任用を管理します。「任用を登録」で、<strong>職員を番号・氏名・かなで検索して選ぶと、前回の任用（所属・業務内容・区分・勤務時間・報酬など）を引き継ぎ</strong>、採用方法と年目も入ります。変わったところだけ直して登録します。給料・報酬額、支給日、期末手当、年休、社会保険、雇保／退手、切替時期は<strong>判定で自動入力</strong>されます（書き換えた項目は「手入力」になり、「判定どおりにする」で戻せます）。新規採用で同じ所属・業務内容の任用があれば、その区分・勤務時間・報酬に合わせられます。所属・業務内容・就業場所は過去の入力から候補が出て、所属CDを入れると所属名も入ります。何人も続けて登録するときは「登録して続けて入力」、Ctrl＋Enterで登録できます。年度途中の延長は「任期更新」を使います。</li>
-        <li><strong>年目・任用意向</strong>：職員ごとに3年周期の何年目か・公募年度・勤続を確認し、再度の任用の可否と本人の希望をその場で選んで入力します（1月の再度の任用に関する通知の準備）。</li>
+        <li><strong>年目・任用意向</strong>：職員ごとに3年周期の何年目か・公募年度・勤続を確認し、本人の希望をその場で選んで入力します（再度の任用の可否は年目で判定：3年目でなければ可）（1月の再度の任用に関する通知の準備）。</li>
         <li><strong>公募職種</strong>：残らない職員・3年目の職員の職と、任用希望調査で出た新規・増員の職を整理し、公募する職種と人数をまとめます。まとめ表から採用試験を作成できます（11月の公募職種の決定）。</li>
-        <li><strong>再度の任用</strong>：可否が「可」・本人が「希望する」・4年目にならない職員の一覧です。チェックして翌年度に登録すると、前年度の条件を引き継いだ任用がまとめてできます。社会保険・雇保／退手・切替時期・年休などは翌年度の判定で入ります。1人ずつ確かめたいときは「内容を見て登録」、登録後は「編集」で直せます（任用一覧の「翌年度の任用をまとめて作成」からも開けます）（3月の任用一覧の作成）。</li>
+        <li><strong>再度の任用</strong>：3年目でなく（再度の任用が可）、本人が「希望する」職員の一覧です。チェックして翌年度に登録すると、前年度の条件を引き継いだ任用がまとめてできます。社会保険・雇保／退手・切替時期・年休などは翌年度の判定で入ります。1人ずつ確かめたいときは「内容を見て登録」、登録後は「編集」で直せます（任用一覧の「翌年度の任用をまとめて作成」からも開けます）（3月の任用一覧の作成）。</li>
         <li><strong>給与改定</strong>：「設定・バックアップ」の「給料表（給与改定）」で、人事システムの給料表を適用日つきで取り込みます。任用に給料表・級・号を登録しておくと基礎額が給料表から入り、改定後の給料表を取り込むと、適用日以後の任用の基礎額・給料・報酬額が新しい額になります（取込前に変わる任用と差額を確認できます）。</li>
         <li><strong>退職・残留</strong>：翌年度に残る人・残らない人を一覧で確認し、任期満了・自己都合などの退職と退職手続きの進み具合を記録します。</li>
         <li><strong>人事評価・採用試験</strong>：評語の入力、試験・選考の得点入力と合格者の任用登録を行います。</li>
@@ -2520,15 +2524,13 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       if (already) { recommend = false; reasons.push(`${fyLabel(nextFy)}の任用が登録済み`); }
       if (base.retireType) { recommend = false; reasons.push(`退職登録済み（${RETIRE_LABEL[base.retireType] || base.retireType}）`); }
       // 再度の任用は、人事評価の結果に基づく可否と本人の希望による（市マニュアル第Ⅷ章2・申送事項）
-      if (!ev || !ev.recommend) { recommend = false; reasons.push('再度の任用の可否が未入力'); }
-      else if (ev.recommend === 'no') { recommend = false; reasons.push('再度の任用：不可'); }
-      else if (ev.recommend === 'hold') { recommend = false; reasons.push('再度の任用：要検討'); }
       if (ev && ev.retireIntent) { recommend = false; reasons.push('退職の意向あり'); }
       if (!ev || !ev.wish) { recommend = false; reasons.push('本人の希望が未確認'); }
       else if (ev.wish === 'no') { recommend = false; reasons.push('本人が再度の任用を希望していない'); }
       if (!hasGrades(ev)) reasons.push(`${fyLabel(fy)}の人事評価（評語）が未入力`);
       else if (ev.overall && !settings.reappointGrades.includes(ev.overall)) {
-        recommend = false; reasons.push(`総合評価 ${ev.overall}（推薦基準：${settings.reappointGrades.join('・')}）`);
+        // 再度の任用の可否は年目で決めるため、評語は参考として知らせるだけ
+        reasons.push(`参考：総合評価 ${ev.overall}`);
       }
       const n = draft.yearInService - 1;
       const limit = settings.reappointLimit;
@@ -2558,12 +2560,23 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     public: '公募の対象（本人の応募は可）',
     leave_expected: '残らない見込み',
     leave: '残らない（退職登録済み）',
-    undecided: '未定（可否・希望の入力待ち）',
+    undecided: '未定（本人の希望が未回答）',
   };
   /**
    * fy 年度の職員が翌年度に残るかどうか。
-   * 優先順：翌年度の任用登録 → 退職登録 → 不可・希望しない → 3年目（公募） → 可かつ希望する → 未定
+   * 優先順：翌年度の任用登録 → 退職登録 → 退職の意向・希望しない → 3年目（公募） → 希望する（3年目でなければ再度の任用は可） → 未定
    */
+  /**
+   * 再度の任用の可否：3年周期の年目で決める（公募によらない再度の任用は連続2回まで＝3年目は不可で公募）。
+   * 返り値：{ ok, year, maxYear, label, reason }
+   */
+  function reappointEligibility(data, appt, settings) {
+    const limit = settings.reappointLimit;
+    const maxYear = limit == null || limit === '' ? Infinity : Number(limit) + 1;
+    const year = yearInServiceOf(data, appt);
+    const ok = year < maxYear;
+    return { ok, year, maxYear, label: ok ? '可' : '不可', reason: ok ? `${year}年目` : `${year}年目のため公募（再度の任用は不可）` };
+  }
   function continuationStatus(data, appt, settings) {
     const fy = fiscalYearOf(appt.start);
     const nextFy = fy + 1;
@@ -2575,11 +2588,10 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     if (ev && ev.retireIntent) return mk('leave_expected', '退職の意向あり');
     if (ev && ev.retiredMark) return mk('leave_expected', '人事評価の一覧で「退職」');
     if (ev && ev.wish === 'no') return mk('leave_expected', '本人が希望しない');
-    if (ev && ev.recommend === 'no') return mk('leave_expected', '再度の任用：不可');
     if (publicRecruitFy(data, appt, settings) === nextFy) return mk('public', `${yearInServiceOf(data, appt)}年目のため${toWarekiShort(fiscalYearStart(nextFy))}は公募`);
-    if (ev && ev.recommend === 'yes' && ev.wish === 'yes') return mk('stay_expected');
-    const missing = [!ev || !ev.recommend ? '可否' : '', !ev || !ev.wish ? '希望' : '', ev && ev.recommend === 'hold' ? '可否が要検討' : ''].filter(Boolean);
-    return mk('undecided', missing.join('・'));
+    // 3年目でなければ再度の任用は可。本人が希望すれば残る見込み
+    if (ev && ev.wish === 'yes') return mk('stay_expected');
+    return mk('undecided');
   }
   /**
    * 翌年度に公募が必要となる見込みの職（現職者が残らない・残らない見込み・3年目）。
@@ -3771,7 +3783,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
     evaluationFor, hasGrades, suggestOverall, missingEvaluations, buildNextYearPlan,
-    RETIRE_LABEL, CONTINUATION_LABEL, latestAppointmentsOfFy, continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
+    reappointEligibility, RETIRE_LABEL, CONTINUATION_LABEL, latestAppointmentsOfFy, continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
     applicantTotal, rankApplicants,
     KAMOKU_FIELDS, normBudget, deptShort, kamokuKey, parseKamoku, kamokuOfFy, importKamoku, copyKamoku, kamokuOfAppointment, appointmentsOfKamoku, kamokuApplies,
     YEAR_END_NOTICES, YEAR_END_SRC, insuranceNa, isClosedDay, toBusinessDay, yearEndNoticeDates, yearEndStepDate, ensureYearEnd, yearEndTargets, yearEndView, yearEndState,
@@ -4453,9 +4465,9 @@ function openStaffDetail(staffId) {
     <h4>経歴（新しい順）</h4>
     ${career.rows.length ? `<ol class="timeline">${timeline}</ol>` : '<p class="empty">任用の記録はありません。</p>'}
     <h4>人事評価</h4>
-    ${tableHtml(['年度', ...DATA.settings.evalItems, '総合', '所見（任用）', '本人の希望', '評価者'], evs.map((e) =>
+    ${tableHtml(['年度', ...DATA.settings.evalItems, '総合', '再度の任用の可否', '本人の希望', '評価者'], evs.map((e) =>
       `<tr><td>${C.fyLabel(Number(e.fiscalYear))}</td>${DATA.settings.evalItems.map((it) => `<td>${escapeHtml((e.items || {})[it] || '')}</td>`).join('')}
-       <td>${escapeHtml(e.overall)}</td><td>${C.RECOMMEND_LABEL[e.recommend || '']}</td><td>${C.WISH_LABEL[e.wish || '']}</td><td>${escapeHtml(e.evaluator)}</td></tr>`), '評価の記録はありません。')}
+       <td>${escapeHtml(e.overall)}</td><td>${eligLabelFor(e.staffId, Number(e.fiscalYear)) || '—'}</td><td>${C.WISH_LABEL[e.wish || '']}</td><td>${escapeHtml(e.evaluator)}</td></tr>`), '評価の記録はありません。')}
     <h4>採用試験の応募歴</h4>
     ${tableHtml(['試験', '結果'], apps.map((a) => {
       const ex = DATA.exams.find((x) => x.id === a.examId);
@@ -5169,11 +5181,11 @@ function renderEvaluations() {
     .filter((x) => !missingOnly || !x.ev)
     .sort((x, y) => String(x.a.dept).localeCompare(String(y.a.dept), 'ja'));
   document.getElementById('eval-table').innerHTML = tableHtml(
-    ['氏名', '所属・業務内容', '年目', ...items.map(escapeHtml), '総合', '所見（任用）', '本人の希望', '評価者', '評価日', ''],
+    ['氏名', '所属・業務内容', '年目', ...items.map(escapeHtml), '総合', '再度の任用の可否', '本人の希望', '評価者', '評価日', ''],
     rows.map(({ a, ev }) => `<tr class="${ev ? '' : 'row-warning'}"><td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)} ${escapeHtml(a.title)}</td><td>${C.yearInServiceOf(DATA, a)}年目</td>
       ${items.map((it) => `<td>${ev ? escapeHtml((ev.items || {})[it] || '') : ''}</td>`).join('')}
-      <td><strong>${ev ? escapeHtml(ev.overall) : ''}</strong></td><td>${ev ? C.RECOMMEND_LABEL[ev.recommend || ''] : '<span class="badge warn">未入力</span>'}</td>
-      <td>${ev ? C.WISH_LABEL[ev.wish || ''] : ''}</td>
+      <td><strong>${ev ? escapeHtml(ev.overall) : ''}</strong></td><td>${eligCell(a)}</td>
+      <td>${ev && ev.wish === 'yes' ? '希望する' : ev && ev.wish === 'no' ? '<span class="badge warn">希望しない</span>' : '<span class="badge error">未回答</span>'}</td>
       <td>${ev ? escapeHtml(ev.evaluator) : ''}</td><td>${ev ? ev.evaluatedAt || '' : ''}</td>
       <td class="actions"><button class="btn-small" data-eval="${a.staffId}">${ev ? '編集' : '入力'}</button>${ev ? `<button class="btn-danger" data-del="${ev.id}">削除</button>` : ''}</td></tr>`),
     `${C.fyLabel(fy)}に任用のある職員がいません。`,
@@ -5204,7 +5216,6 @@ function openEvalForm(staffId, fy) {
   openForm(`${C.fyLabel(fy)} 人事評価：${staffName(staffId)}`, [
     ...itemFields,
     { key: 'overall', label: '総合評価', type: 'select', options: grades, hint: '各項目を選ぶと目安が自動で入ります（変更可）' },
-    { key: 'recommend', label: '所見（次年度の再度の任用）', type: 'select', options: Object.entries(C.RECOMMEND_LABEL) },
     { key: 'wish', label: '本人の希望（再度の任用）', type: 'select', options: Object.entries(C.WISH_LABEL) },
     { key: 'retireText', label: '退職の意向', placeholder: '空欄・「無」＝なし／「有」や理由＝あり', hint: '入力すると「退職の意向あり」として、翌年度の見込みが「残らない見込み」になります' },
     { key: 'evaluator', label: '評価者' },
@@ -5214,7 +5225,7 @@ function openEvalForm(staffId, fy) {
     const items = {};
     set.evalItems.forEach((it, i) => { items[it] = v[`item_${i}`]; });
     const ri = C.parseRetireIntent(v.retireText);
-    const rec = { staffId, fiscalYear: fy, items, overall: v.overall, recommend: v.recommend, wish: v.wish, retireText: ri.text, retireIntent: ri.flag, evaluator: v.evaluator, evaluatedAt: v.evaluatedAt, comment: v.comment };
+    const rec = { staffId, fiscalYear: fy, items, overall: v.overall, wish: v.wish, retireText: ri.text, retireIntent: ri.flag, evaluator: v.evaluator, evaluatedAt: v.evaluatedAt, comment: v.comment };
     if (ev) Object.assign(ev, rec);
     else DATA.evaluations.push({ id: C.uid('ev'), ...rec });
     saveData();
@@ -6440,7 +6451,7 @@ function renderSettings() {
     <label>任期満了の警告（日前から）<input type="number" min="1" id="set-expiryAlertDays" value="${escapeHtml(s.expiryAlertDays)}"></label>
     <label>バックアップ警告（前回から何日で）<input type="number" min="1" id="set-backupReminderDays" value="${escapeHtml(s.backupReminderDays)}"></label>
     <label>評価段階（上位から、読点区切り）<input type="text" id="set-gradeScale" value="${escapeHtml(s.gradeScale.join('、'))}"></label>
-    <label>再度の任用に推薦する総合評価（読点区切り）<input type="text" id="set-reappointGrades" value="${escapeHtml(s.reappointGrades.join('、'))}"></label>
+    <label>参考として知らせない総合評価（読点区切り）<input type="text" id="set-reappointGrades" value="${escapeHtml(s.reappointGrades.join('、'))}"><small>再度の任用の可否は年目で判定します（3年目でなければ可）。ここにない評語の職員は、再度の任用の一覧に「参考：総合評価」と表示します</small></label>
     <label class="full">評価項目（読点区切り）<input type="text" id="set-evalItems" value="${escapeHtml(s.evalItems.join('、'))}">
       <small>Excel取込では1番目を「能力評価」列、2番目を「業績評価」列に対応付けます。</small></label>`;
 }
@@ -6638,10 +6649,10 @@ function exportAll() {
   const staffRows = [['職員番号', '氏名', 'ふりがな', '性別', '生年月日', '連絡先', '住所', '備考']];
   DATA.staff.forEach((s) => staffRows.push([s.number || '', s.name, s.kana || '', GENDER_LABEL[s.gender || ''], s.birth || '', s.phone || '', s.address || '', s.note || '']));
   const items = DATA.settings.evalItems;
-  const evRows = [['職員番号', '氏名', '年度', ...items, '総合評価', '再度の任用', '評価者', '評価日', '所見']];
+  const evRows = [['職員番号', '氏名', '年度', ...items, '総合評価', '再度の任用の可否（年目）', '本人の希望', '退職の意向', '評価者', '評価日', '所見']];
   DATA.evaluations.forEach((e) => {
     const s = staffById(e.staffId) || {};
-    evRows.push([s.number || '', s.name || '', C.fyLabel(Number(e.fiscalYear)), ...items.map((it) => (e.items || {})[it] || ''), e.overall || '', C.RECOMMEND_LABEL[e.recommend || ''], e.evaluator || '', e.evaluatedAt || '', e.comment || '']);
+    evRows.push([s.number || '', s.name || '', C.fyLabel(Number(e.fiscalYear)), ...items.map((it) => (e.items || {})[it] || ''), e.overall || '', eligLabelFor(e.staffId, Number(e.fiscalYear)), e.wish ? C.WISH_LABEL[e.wish] : '未回答', e.retireIntent ? e.retireText || 'あり' : '', e.evaluator || '', e.evaluatedAt || '', e.comment || '']);
   });
   const exRows = [['試験名', '方法', '所属', '職名', '試験日', '応募者', 'ふりがな', '合計点', '結果']];
   DATA.exams.forEach((ex) => DATA.applicants.filter((a) => a.examId === ex.id).forEach((a) =>
@@ -6669,6 +6680,17 @@ function sortByDept(list) {
   return list.slice().sort((x, y) => String(x.deptCode || '').localeCompare(String(y.deptCode || '')) || String(x.dept || '').localeCompare(String(y.dept || ''), 'ja')
     || String(staffName(x.staffId)).localeCompare(staffName(y.staffId), 'ja'));
 }
+/** 再度の任用の可否（年目で決まる：3年目は不可で公募） */
+function eligCell(appt) {
+  const e = C.reappointEligibility(DATA, appt, DATA.settings);
+  return e.ok ? '<span class="badge ok">可</span>' : `<span class="badge warn">不可</span><br><small class="muted">${e.year}年目のため公募</small>`;
+}
+function eligLabelFor(staffId, fy) {
+  const a = C.latestAppointmentsOfFy(DATA, fy).find((x) => x.staffId === staffId);
+  return a ? C.reappointEligibility(DATA, a, DATA.settings).label : '';
+}
+/** 本人の希望の欄：希望する＝普通、希望しない＝少し目立たせる、未回答＝目立たせる */
+function wishClass(w) { return w === 'yes' ? 'wish-yes' : w === 'no' ? 'wish-no' : 'wish-empty'; }
 /** 可否・希望を評価レコードに保存（評語は変えない） */
 function upsertIntent(staffId, fy, patch) {
   let ev = C.evaluationFor(DATA, staffId, fy);
@@ -6687,24 +6709,22 @@ function renderIntent() {
   const filter = document.getElementById('intent-filter').value;
   const all = sortByDept(C.latestAppointmentsOfFy(DATA, fy)).map((a) => {
     const ev = C.evaluationFor(DATA, a.staffId, fy);
-    return { a, ev, year: C.yearInServiceOf(DATA, a), pfy: C.publicRecruitFy(DATA, a, DATA.settings), st: C.continuationStatus(DATA, a, DATA.settings) };
+    return { a, ev, year: C.yearInServiceOf(DATA, a), pfy: C.publicRecruitFy(DATA, a, DATA.settings), st: C.continuationStatus(DATA, a, DATA.settings), elig: C.reappointEligibility(DATA, a, DATA.settings) };
   });
   const cnt = (f) => all.filter(f).length;
   document.getElementById('intent-summary').innerHTML = miniStats([
     ['対象の職員', `${all.length}人`],
-    ['可', `${cnt((x) => x.ev && x.ev.recommend === 'yes')}人`, 'ok'],
-    ['不可', `${cnt((x) => x.ev && x.ev.recommend === 'no')}人`],
-    ['要検討', `${cnt((x) => x.ev && x.ev.recommend === 'hold')}人`],
-    ['可否 未入力', `${cnt((x) => !x.ev || !x.ev.recommend)}人`, cnt((x) => !x.ev || !x.ev.recommend) ? 'warn' : ''],
-    ['希望する', `${cnt((x) => x.ev && x.ev.wish === 'yes')}人`, 'ok'],
-    ['希望しない', `${cnt((x) => x.ev && x.ev.wish === 'no')}人`],
-    ['希望 未確認', `${cnt((x) => !x.ev || !x.ev.wish)}人`, cnt((x) => !x.ev || !x.ev.wish) ? 'warn' : ''],
+    ['再度の任用 可', `${cnt((x) => x.elig.ok)}人`, 'ok'],
+    ['不可（3年目・公募）', `${cnt((x) => !x.elig.ok)}人`, 'info'],
+    ['希望する', `${cnt((x) => x.ev && x.ev.wish === 'yes')}人`],
+    ['希望しない', `${cnt((x) => x.ev && x.ev.wish === 'no')}人`, cnt((x) => x.ev && x.ev.wish === 'no') ? 'warn' : ''],
+    ['希望 未回答', `${cnt((x) => !x.ev || !x.ev.wish)}人`, cnt((x) => !x.ev || !x.ev.wish) ? 'err' : ''],
     ['退職の意向あり', `${cnt((x) => x.ev && x.ev.retireIntent)}人`, cnt((x) => x.ev && x.ev.retireIntent) ? 'warn' : ''],
     ...(cnt((x) => x.ev && x.ev.yearsCheck) ? [['年数の相違（評価一覧）', `${cnt((x) => x.ev && x.ev.yearsCheck)}人`, 'warn']] : []),
     ['3年目（公募の対象）', `${cnt((x) => x.pfy === fy + 1)}人`, 'info'],
   ]);
-  const rows = all.filter((x) => (filter === 'missing' ? !x.ev || !x.ev.recommend || !x.ev.wish : filter === 'third' ? x.pfy === fy + 1 : true));
-  const sel = (sid, key, cur, labels) => `<select class="result-select intent-select${cur ? '' : ' empty'}" data-intent="${sid}" data-key="${key}">${Object.entries(labels).map(([v, l]) => `<option value="${v}"${(cur || '') === v ? ' selected' : ''}>${v === '' ? '未入力' : l}</option>`).join('')}</select>`;
+  const rows = all.filter((x) => (filter === 'missing' ? !x.ev || !x.ev.wish : filter === 'third' ? x.pfy === fy + 1 : true));
+  const sel = (sid, key, cur, labels) => `<select class="result-select intent-select${cur ? '' : ' empty'}" data-intent="${sid}" data-key="${key}">${Object.entries(labels).map(([v, l]) => `<option value="${v}"${(cur || '') === v ? ' selected' : ''}>${v === '' ? l || '未入力' : l}</option>`).join('')}</select>`;
   document.getElementById('intent-table').innerHTML = tableHtml(
     ['氏名', '所属・業務内容', '3年周期', '公募年度', '勤続', '人事評価', '再度の任用の可否', '本人の希望・退職の意向', `${fyShort(fy + 1)}年度の見込み`],
     rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}">
@@ -6713,8 +6733,8 @@ function renderIntent() {
       <td>${pfy === fy + 1 ? `<span class="badge warn">${fyShort(pfy)}.4 公募</span>` : pfy ? `${fyShort(pfy)}.4` : '-'}</td>
       <td>${serviceCell(a)}</td>
       <td>${C.hasGrades(ev) ? `<strong>${escapeHtml(ev.overall || '—')}</strong> ` : '<span class="muted">未入力</span> '}<button class="btn-small" data-eval-open="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button></td>
-      <td>${sel(a.staffId, 'recommend', ev && ev.recommend, { '': '', yes: '可', hold: '要検討', no: '不可' })}</td>
-      <td>${sel(a.staffId, 'wish', ev && ev.wish, { '': '', yes: '希望する', no: '希望しない' })}${ev && ev.retireIntent ? `<div class="retire-flag"><span class="badge warn">退職の意向あり</span>${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `<small class="retire-text" title="${escapeHtml(ev.retireText)}">${escapeHtml(ev.retireText)}</small>` : ''}</div>` : ev && ev.retiredMark ? '<div class="retire-flag"><span class="badge warn" title="人事評価の一覧の評価欄が「退職」">評価「退職」</span></div>' : ''}</td>
+      <td>${eligCell(a)}</td>
+      <td>${sel(a.staffId, 'wish', ev && ev.wish, { '': '未回答', yes: '希望する', no: '希望しない' }).replace('class="result-select intent-select', `class="result-select intent-select ${wishClass(ev && ev.wish)}`)}${ev && ev.retireIntent ? `<div class="retire-flag"><span class="badge warn">退職の意向あり</span>${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `<small class="retire-text" title="${escapeHtml(ev.retireText)}">${escapeHtml(ev.retireText)}</small>` : ''}</div>` : ev && ev.retiredMark ? '<div class="retire-flag"><span class="badge warn" title="人事評価の一覧の評価欄が「退職」">評価「退職」</span></div>' : ''}</td>
       <td>${statusBadge(st)}</td></tr>`),
     all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。`,
   );
@@ -6738,7 +6758,7 @@ function exportIntent() {
     const pfy = C.publicRecruitFy(DATA, a, DATA.settings);
     const sy = C.continuousServiceYears(DATA, a);
     rows.push([s.number || '', s.name || '', a.dept, a.title, C.KUBUN_LABEL[C.kubunOf(a)], `${C.yearInServiceOf(DATA, a)}年目`, pfy ? `${fyShort(pfy)}.4` : '',
-      sy === 0 ? '初年' : `${sy}年`, ev ? ev.overall || '' : '', { yes: '可', hold: '要検討', no: '不可' }[ev && ev.recommend] || '未入力', C.WISH_LABEL[(ev && ev.wish) || ''],
+      sy === 0 ? '初年' : `${sy}年`, ev ? ev.overall || '' : '', C.reappointEligibility(DATA, a, DATA.settings).label, ev && ev.wish ? C.WISH_LABEL[ev.wish] : '未回答',
       ev && ev.retireIntent ? `あり${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `（${ev.retireText}）` : ''}` : '',
       C.continuationStatus(DATA, a, DATA.settings).label]);
   }
@@ -6898,10 +6918,10 @@ function renderReappoint() {
       .concat(registered.map((a) => {
         const e = C.evaluationFor(DATA, a.staffId, fy);
         return `<tr><td></td><td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}</td><td>${escapeHtml(a.title)}</td><td>${C.KUBUN_LABEL[C.kubunOf(a)]}</td>
-          <td>${C.yearInServiceOf(DATA, a)}年目</td><td>${escapeHtml((e && e.overall) || '—')}</td><td>${{ yes: '可', hold: '要検討', no: '不可' }[e && e.recommend] || '—'}</td>
+          <td>${C.yearInServiceOf(DATA, a)}年目</td><td>${escapeHtml((e && e.overall) || '—')}</td><td>${eligLabelFor(a.staffId, fy) || '—'}</td>
           <td>${C.WISH_LABEL[(e && e.wish) || '']}</td><td><span class="badge ok">登録済み</span></td><td>${reappointCheckHtml(a)}</td></tr>`;
       })),
-    '再度の任用の対象はいません。「年目・任用意向」で可否と本人の希望を入力してください。',
+    '再度の任用の対象はいません。「年目・任用意向」で本人の希望を入力してください（3年目でなければ再度の任用は可）。',
   );
   document.getElementById('reappoint-excluded').innerHTML = tableHtml(
     ['氏名', '所属', '業務内容', `${fyShort(nextFy)}年度`, '理由'],
@@ -6949,7 +6969,7 @@ function exportReappoint() {
     const s = staffById(a.staffId) || {};
     const e = C.evaluationFor(DATA, a.staffId, fy);
     rows.push([s.number || '', s.name || '', a.dept, a.title, C.KUBUN_LABEL[C.kubunOf(a)], `${C.yearInServiceOf(DATA, a)}年目`, (e && e.overall) || '',
-      { yes: '可', hold: '要検討', no: '不可' }[e && e.recommend] || '', C.WISH_LABEL[(e && e.wish) || ''], '登録済み']);
+      eligLabelFor(a.staffId, fy), C.WISH_LABEL[(e && e.wish) || ''], '登録済み']);
   }
   writeWorkbook(`${fyShort(nextFy)}年度_再度の任用の一覧_${stamp()}.xlsx`, [{ name: '再度の任用', rows }]);
 }
@@ -7579,10 +7599,10 @@ function init() {
   document.getElementById('btn-eval-export').onclick = () => {
     const fy = currentFy();
     const items = DATA.settings.evalItems;
-    const rows = [['職員番号', '氏名', '年度', ...items, '総合評価', '再度の任用', '評価者', '評価日', '所見']];
+    const rows = [['職員番号', '氏名', '年度', ...items, '総合評価', '再度の任用の可否（年目）', '本人の希望', '退職の意向', '評価者', '評価日', '所見']];
     DATA.evaluations.filter((e) => Number(e.fiscalYear) === fy).forEach((e) => {
       const s = staffById(e.staffId) || {};
-      rows.push([s.number || '', s.name || '', C.fyLabel(fy), ...items.map((it) => (e.items || {})[it] || ''), e.overall || '', C.RECOMMEND_LABEL[e.recommend || ''], e.evaluator || '', e.evaluatedAt || '', e.comment || '']);
+      rows.push([s.number || '', s.name || '', C.fyLabel(fy), ...items.map((it) => (e.items || {})[it] || ''), e.overall || '', eligLabelFor(e.staffId, fy), e.wish ? C.WISH_LABEL[e.wish] : '未回答', e.retireIntent ? e.retireText || 'あり' : '', e.evaluator || '', e.evaluatedAt || '', e.comment || '']);
     });
     writeWorkbook(`人事評価_${C.fyLabel(fy)}_${stamp()}.xlsx`, [{ name: '人事評価', rows }]);
   };

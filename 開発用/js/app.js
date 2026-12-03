@@ -667,9 +667,9 @@ function openStaffDetail(staffId) {
     <h4>経歴（新しい順）</h4>
     ${career.rows.length ? `<ol class="timeline">${timeline}</ol>` : '<p class="empty">任用の記録はありません。</p>'}
     <h4>人事評価</h4>
-    ${tableHtml(['年度', ...DATA.settings.evalItems, '総合', '所見（任用）', '本人の希望', '評価者'], evs.map((e) =>
+    ${tableHtml(['年度', ...DATA.settings.evalItems, '総合', '再度の任用の可否', '本人の希望', '評価者'], evs.map((e) =>
       `<tr><td>${C.fyLabel(Number(e.fiscalYear))}</td>${DATA.settings.evalItems.map((it) => `<td>${escapeHtml((e.items || {})[it] || '')}</td>`).join('')}
-       <td>${escapeHtml(e.overall)}</td><td>${C.RECOMMEND_LABEL[e.recommend || '']}</td><td>${C.WISH_LABEL[e.wish || '']}</td><td>${escapeHtml(e.evaluator)}</td></tr>`), '評価の記録はありません。')}
+       <td>${escapeHtml(e.overall)}</td><td>${eligLabelFor(e.staffId, Number(e.fiscalYear)) || '—'}</td><td>${C.WISH_LABEL[e.wish || '']}</td><td>${escapeHtml(e.evaluator)}</td></tr>`), '評価の記録はありません。')}
     <h4>採用試験の応募歴</h4>
     ${tableHtml(['試験', '結果'], apps.map((a) => {
       const ex = DATA.exams.find((x) => x.id === a.examId);
@@ -1383,11 +1383,11 @@ function renderEvaluations() {
     .filter((x) => !missingOnly || !x.ev)
     .sort((x, y) => String(x.a.dept).localeCompare(String(y.a.dept), 'ja'));
   document.getElementById('eval-table').innerHTML = tableHtml(
-    ['氏名', '所属・業務内容', '年目', ...items.map(escapeHtml), '総合', '所見（任用）', '本人の希望', '評価者', '評価日', ''],
+    ['氏名', '所属・業務内容', '年目', ...items.map(escapeHtml), '総合', '再度の任用の可否', '本人の希望', '評価者', '評価日', ''],
     rows.map(({ a, ev }) => `<tr class="${ev ? '' : 'row-warning'}"><td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)} ${escapeHtml(a.title)}</td><td>${C.yearInServiceOf(DATA, a)}年目</td>
       ${items.map((it) => `<td>${ev ? escapeHtml((ev.items || {})[it] || '') : ''}</td>`).join('')}
-      <td><strong>${ev ? escapeHtml(ev.overall) : ''}</strong></td><td>${ev ? C.RECOMMEND_LABEL[ev.recommend || ''] : '<span class="badge warn">未入力</span>'}</td>
-      <td>${ev ? C.WISH_LABEL[ev.wish || ''] : ''}</td>
+      <td><strong>${ev ? escapeHtml(ev.overall) : ''}</strong></td><td>${eligCell(a)}</td>
+      <td>${ev && ev.wish === 'yes' ? '希望する' : ev && ev.wish === 'no' ? '<span class="badge warn">希望しない</span>' : '<span class="badge error">未回答</span>'}</td>
       <td>${ev ? escapeHtml(ev.evaluator) : ''}</td><td>${ev ? ev.evaluatedAt || '' : ''}</td>
       <td class="actions"><button class="btn-small" data-eval="${a.staffId}">${ev ? '編集' : '入力'}</button>${ev ? `<button class="btn-danger" data-del="${ev.id}">削除</button>` : ''}</td></tr>`),
     `${C.fyLabel(fy)}に任用のある職員がいません。`,
@@ -1418,7 +1418,6 @@ function openEvalForm(staffId, fy) {
   openForm(`${C.fyLabel(fy)} 人事評価：${staffName(staffId)}`, [
     ...itemFields,
     { key: 'overall', label: '総合評価', type: 'select', options: grades, hint: '各項目を選ぶと目安が自動で入ります（変更可）' },
-    { key: 'recommend', label: '所見（次年度の再度の任用）', type: 'select', options: Object.entries(C.RECOMMEND_LABEL) },
     { key: 'wish', label: '本人の希望（再度の任用）', type: 'select', options: Object.entries(C.WISH_LABEL) },
     { key: 'retireText', label: '退職の意向', placeholder: '空欄・「無」＝なし／「有」や理由＝あり', hint: '入力すると「退職の意向あり」として、翌年度の見込みが「残らない見込み」になります' },
     { key: 'evaluator', label: '評価者' },
@@ -1428,7 +1427,7 @@ function openEvalForm(staffId, fy) {
     const items = {};
     set.evalItems.forEach((it, i) => { items[it] = v[`item_${i}`]; });
     const ri = C.parseRetireIntent(v.retireText);
-    const rec = { staffId, fiscalYear: fy, items, overall: v.overall, recommend: v.recommend, wish: v.wish, retireText: ri.text, retireIntent: ri.flag, evaluator: v.evaluator, evaluatedAt: v.evaluatedAt, comment: v.comment };
+    const rec = { staffId, fiscalYear: fy, items, overall: v.overall, wish: v.wish, retireText: ri.text, retireIntent: ri.flag, evaluator: v.evaluator, evaluatedAt: v.evaluatedAt, comment: v.comment };
     if (ev) Object.assign(ev, rec);
     else DATA.evaluations.push({ id: C.uid('ev'), ...rec });
     saveData();
@@ -2654,7 +2653,7 @@ function renderSettings() {
     <label>任期満了の警告（日前から）<input type="number" min="1" id="set-expiryAlertDays" value="${escapeHtml(s.expiryAlertDays)}"></label>
     <label>バックアップ警告（前回から何日で）<input type="number" min="1" id="set-backupReminderDays" value="${escapeHtml(s.backupReminderDays)}"></label>
     <label>評価段階（上位から、読点区切り）<input type="text" id="set-gradeScale" value="${escapeHtml(s.gradeScale.join('、'))}"></label>
-    <label>再度の任用に推薦する総合評価（読点区切り）<input type="text" id="set-reappointGrades" value="${escapeHtml(s.reappointGrades.join('、'))}"></label>
+    <label>参考として知らせない総合評価（読点区切り）<input type="text" id="set-reappointGrades" value="${escapeHtml(s.reappointGrades.join('、'))}"><small>再度の任用の可否は年目で判定します（3年目でなければ可）。ここにない評語の職員は、再度の任用の一覧に「参考：総合評価」と表示します</small></label>
     <label class="full">評価項目（読点区切り）<input type="text" id="set-evalItems" value="${escapeHtml(s.evalItems.join('、'))}">
       <small>Excel取込では1番目を「能力評価」列、2番目を「業績評価」列に対応付けます。</small></label>`;
 }
@@ -2852,10 +2851,10 @@ function exportAll() {
   const staffRows = [['職員番号', '氏名', 'ふりがな', '性別', '生年月日', '連絡先', '住所', '備考']];
   DATA.staff.forEach((s) => staffRows.push([s.number || '', s.name, s.kana || '', GENDER_LABEL[s.gender || ''], s.birth || '', s.phone || '', s.address || '', s.note || '']));
   const items = DATA.settings.evalItems;
-  const evRows = [['職員番号', '氏名', '年度', ...items, '総合評価', '再度の任用', '評価者', '評価日', '所見']];
+  const evRows = [['職員番号', '氏名', '年度', ...items, '総合評価', '再度の任用の可否（年目）', '本人の希望', '退職の意向', '評価者', '評価日', '所見']];
   DATA.evaluations.forEach((e) => {
     const s = staffById(e.staffId) || {};
-    evRows.push([s.number || '', s.name || '', C.fyLabel(Number(e.fiscalYear)), ...items.map((it) => (e.items || {})[it] || ''), e.overall || '', C.RECOMMEND_LABEL[e.recommend || ''], e.evaluator || '', e.evaluatedAt || '', e.comment || '']);
+    evRows.push([s.number || '', s.name || '', C.fyLabel(Number(e.fiscalYear)), ...items.map((it) => (e.items || {})[it] || ''), e.overall || '', eligLabelFor(e.staffId, Number(e.fiscalYear)), e.wish ? C.WISH_LABEL[e.wish] : '未回答', e.retireIntent ? e.retireText || 'あり' : '', e.evaluator || '', e.evaluatedAt || '', e.comment || '']);
   });
   const exRows = [['試験名', '方法', '所属', '職名', '試験日', '応募者', 'ふりがな', '合計点', '結果']];
   DATA.exams.forEach((ex) => DATA.applicants.filter((a) => a.examId === ex.id).forEach((a) =>
@@ -2883,6 +2882,17 @@ function sortByDept(list) {
   return list.slice().sort((x, y) => String(x.deptCode || '').localeCompare(String(y.deptCode || '')) || String(x.dept || '').localeCompare(String(y.dept || ''), 'ja')
     || String(staffName(x.staffId)).localeCompare(staffName(y.staffId), 'ja'));
 }
+/** 再度の任用の可否（年目で決まる：3年目は不可で公募） */
+function eligCell(appt) {
+  const e = C.reappointEligibility(DATA, appt, DATA.settings);
+  return e.ok ? '<span class="badge ok">可</span>' : `<span class="badge warn">不可</span><br><small class="muted">${e.year}年目のため公募</small>`;
+}
+function eligLabelFor(staffId, fy) {
+  const a = C.latestAppointmentsOfFy(DATA, fy).find((x) => x.staffId === staffId);
+  return a ? C.reappointEligibility(DATA, a, DATA.settings).label : '';
+}
+/** 本人の希望の欄：希望する＝普通、希望しない＝少し目立たせる、未回答＝目立たせる */
+function wishClass(w) { return w === 'yes' ? 'wish-yes' : w === 'no' ? 'wish-no' : 'wish-empty'; }
 /** 可否・希望を評価レコードに保存（評語は変えない） */
 function upsertIntent(staffId, fy, patch) {
   let ev = C.evaluationFor(DATA, staffId, fy);
@@ -2901,24 +2911,22 @@ function renderIntent() {
   const filter = document.getElementById('intent-filter').value;
   const all = sortByDept(C.latestAppointmentsOfFy(DATA, fy)).map((a) => {
     const ev = C.evaluationFor(DATA, a.staffId, fy);
-    return { a, ev, year: C.yearInServiceOf(DATA, a), pfy: C.publicRecruitFy(DATA, a, DATA.settings), st: C.continuationStatus(DATA, a, DATA.settings) };
+    return { a, ev, year: C.yearInServiceOf(DATA, a), pfy: C.publicRecruitFy(DATA, a, DATA.settings), st: C.continuationStatus(DATA, a, DATA.settings), elig: C.reappointEligibility(DATA, a, DATA.settings) };
   });
   const cnt = (f) => all.filter(f).length;
   document.getElementById('intent-summary').innerHTML = miniStats([
     ['対象の職員', `${all.length}人`],
-    ['可', `${cnt((x) => x.ev && x.ev.recommend === 'yes')}人`, 'ok'],
-    ['不可', `${cnt((x) => x.ev && x.ev.recommend === 'no')}人`],
-    ['要検討', `${cnt((x) => x.ev && x.ev.recommend === 'hold')}人`],
-    ['可否 未入力', `${cnt((x) => !x.ev || !x.ev.recommend)}人`, cnt((x) => !x.ev || !x.ev.recommend) ? 'warn' : ''],
-    ['希望する', `${cnt((x) => x.ev && x.ev.wish === 'yes')}人`, 'ok'],
-    ['希望しない', `${cnt((x) => x.ev && x.ev.wish === 'no')}人`],
-    ['希望 未確認', `${cnt((x) => !x.ev || !x.ev.wish)}人`, cnt((x) => !x.ev || !x.ev.wish) ? 'warn' : ''],
+    ['再度の任用 可', `${cnt((x) => x.elig.ok)}人`, 'ok'],
+    ['不可（3年目・公募）', `${cnt((x) => !x.elig.ok)}人`, 'info'],
+    ['希望する', `${cnt((x) => x.ev && x.ev.wish === 'yes')}人`],
+    ['希望しない', `${cnt((x) => x.ev && x.ev.wish === 'no')}人`, cnt((x) => x.ev && x.ev.wish === 'no') ? 'warn' : ''],
+    ['希望 未回答', `${cnt((x) => !x.ev || !x.ev.wish)}人`, cnt((x) => !x.ev || !x.ev.wish) ? 'err' : ''],
     ['退職の意向あり', `${cnt((x) => x.ev && x.ev.retireIntent)}人`, cnt((x) => x.ev && x.ev.retireIntent) ? 'warn' : ''],
     ...(cnt((x) => x.ev && x.ev.yearsCheck) ? [['年数の相違（評価一覧）', `${cnt((x) => x.ev && x.ev.yearsCheck)}人`, 'warn']] : []),
     ['3年目（公募の対象）', `${cnt((x) => x.pfy === fy + 1)}人`, 'info'],
   ]);
-  const rows = all.filter((x) => (filter === 'missing' ? !x.ev || !x.ev.recommend || !x.ev.wish : filter === 'third' ? x.pfy === fy + 1 : true));
-  const sel = (sid, key, cur, labels) => `<select class="result-select intent-select${cur ? '' : ' empty'}" data-intent="${sid}" data-key="${key}">${Object.entries(labels).map(([v, l]) => `<option value="${v}"${(cur || '') === v ? ' selected' : ''}>${v === '' ? '未入力' : l}</option>`).join('')}</select>`;
+  const rows = all.filter((x) => (filter === 'missing' ? !x.ev || !x.ev.wish : filter === 'third' ? x.pfy === fy + 1 : true));
+  const sel = (sid, key, cur, labels) => `<select class="result-select intent-select${cur ? '' : ' empty'}" data-intent="${sid}" data-key="${key}">${Object.entries(labels).map(([v, l]) => `<option value="${v}"${(cur || '') === v ? ' selected' : ''}>${v === '' ? l || '未入力' : l}</option>`).join('')}</select>`;
   document.getElementById('intent-table').innerHTML = tableHtml(
     ['氏名', '所属・業務内容', '3年周期', '公募年度', '勤続', '人事評価', '再度の任用の可否', '本人の希望・退職の意向', `${fyShort(fy + 1)}年度の見込み`],
     rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}">
@@ -2927,8 +2935,8 @@ function renderIntent() {
       <td>${pfy === fy + 1 ? `<span class="badge warn">${fyShort(pfy)}.4 公募</span>` : pfy ? `${fyShort(pfy)}.4` : '-'}</td>
       <td>${serviceCell(a)}</td>
       <td>${C.hasGrades(ev) ? `<strong>${escapeHtml(ev.overall || '—')}</strong> ` : '<span class="muted">未入力</span> '}<button class="btn-small" data-eval-open="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button></td>
-      <td>${sel(a.staffId, 'recommend', ev && ev.recommend, { '': '', yes: '可', hold: '要検討', no: '不可' })}</td>
-      <td>${sel(a.staffId, 'wish', ev && ev.wish, { '': '', yes: '希望する', no: '希望しない' })}${ev && ev.retireIntent ? `<div class="retire-flag"><span class="badge warn">退職の意向あり</span>${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `<small class="retire-text" title="${escapeHtml(ev.retireText)}">${escapeHtml(ev.retireText)}</small>` : ''}</div>` : ev && ev.retiredMark ? '<div class="retire-flag"><span class="badge warn" title="人事評価の一覧の評価欄が「退職」">評価「退職」</span></div>' : ''}</td>
+      <td>${eligCell(a)}</td>
+      <td>${sel(a.staffId, 'wish', ev && ev.wish, { '': '未回答', yes: '希望する', no: '希望しない' }).replace('class="result-select intent-select', `class="result-select intent-select ${wishClass(ev && ev.wish)}`)}${ev && ev.retireIntent ? `<div class="retire-flag"><span class="badge warn">退職の意向あり</span>${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `<small class="retire-text" title="${escapeHtml(ev.retireText)}">${escapeHtml(ev.retireText)}</small>` : ''}</div>` : ev && ev.retiredMark ? '<div class="retire-flag"><span class="badge warn" title="人事評価の一覧の評価欄が「退職」">評価「退職」</span></div>' : ''}</td>
       <td>${statusBadge(st)}</td></tr>`),
     all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。`,
   );
@@ -2952,7 +2960,7 @@ function exportIntent() {
     const pfy = C.publicRecruitFy(DATA, a, DATA.settings);
     const sy = C.continuousServiceYears(DATA, a);
     rows.push([s.number || '', s.name || '', a.dept, a.title, C.KUBUN_LABEL[C.kubunOf(a)], `${C.yearInServiceOf(DATA, a)}年目`, pfy ? `${fyShort(pfy)}.4` : '',
-      sy === 0 ? '初年' : `${sy}年`, ev ? ev.overall || '' : '', { yes: '可', hold: '要検討', no: '不可' }[ev && ev.recommend] || '未入力', C.WISH_LABEL[(ev && ev.wish) || ''],
+      sy === 0 ? '初年' : `${sy}年`, ev ? ev.overall || '' : '', C.reappointEligibility(DATA, a, DATA.settings).label, ev && ev.wish ? C.WISH_LABEL[ev.wish] : '未回答',
       ev && ev.retireIntent ? `あり${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `（${ev.retireText}）` : ''}` : '',
       C.continuationStatus(DATA, a, DATA.settings).label]);
   }
@@ -3112,10 +3120,10 @@ function renderReappoint() {
       .concat(registered.map((a) => {
         const e = C.evaluationFor(DATA, a.staffId, fy);
         return `<tr><td></td><td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}</td><td>${escapeHtml(a.title)}</td><td>${C.KUBUN_LABEL[C.kubunOf(a)]}</td>
-          <td>${C.yearInServiceOf(DATA, a)}年目</td><td>${escapeHtml((e && e.overall) || '—')}</td><td>${{ yes: '可', hold: '要検討', no: '不可' }[e && e.recommend] || '—'}</td>
+          <td>${C.yearInServiceOf(DATA, a)}年目</td><td>${escapeHtml((e && e.overall) || '—')}</td><td>${eligLabelFor(a.staffId, fy) || '—'}</td>
           <td>${C.WISH_LABEL[(e && e.wish) || '']}</td><td><span class="badge ok">登録済み</span></td><td>${reappointCheckHtml(a)}</td></tr>`;
       })),
-    '再度の任用の対象はいません。「年目・任用意向」で可否と本人の希望を入力してください。',
+    '再度の任用の対象はいません。「年目・任用意向」で本人の希望を入力してください（3年目でなければ再度の任用は可）。',
   );
   document.getElementById('reappoint-excluded').innerHTML = tableHtml(
     ['氏名', '所属', '業務内容', `${fyShort(nextFy)}年度`, '理由'],
@@ -3163,7 +3171,7 @@ function exportReappoint() {
     const s = staffById(a.staffId) || {};
     const e = C.evaluationFor(DATA, a.staffId, fy);
     rows.push([s.number || '', s.name || '', a.dept, a.title, C.KUBUN_LABEL[C.kubunOf(a)], `${C.yearInServiceOf(DATA, a)}年目`, (e && e.overall) || '',
-      { yes: '可', hold: '要検討', no: '不可' }[e && e.recommend] || '', C.WISH_LABEL[(e && e.wish) || ''], '登録済み']);
+      eligLabelFor(a.staffId, fy), C.WISH_LABEL[(e && e.wish) || ''], '登録済み']);
   }
   writeWorkbook(`${fyShort(nextFy)}年度_再度の任用の一覧_${stamp()}.xlsx`, [{ name: '再度の任用', rows }]);
 }
@@ -3793,10 +3801,10 @@ function init() {
   document.getElementById('btn-eval-export').onclick = () => {
     const fy = currentFy();
     const items = DATA.settings.evalItems;
-    const rows = [['職員番号', '氏名', '年度', ...items, '総合評価', '再度の任用', '評価者', '評価日', '所見']];
+    const rows = [['職員番号', '氏名', '年度', ...items, '総合評価', '再度の任用の可否（年目）', '本人の希望', '退職の意向', '評価者', '評価日', '所見']];
     DATA.evaluations.filter((e) => Number(e.fiscalYear) === fy).forEach((e) => {
       const s = staffById(e.staffId) || {};
-      rows.push([s.number || '', s.name || '', C.fyLabel(fy), ...items.map((it) => (e.items || {})[it] || ''), e.overall || '', C.RECOMMEND_LABEL[e.recommend || ''], e.evaluator || '', e.evaluatedAt || '', e.comment || '']);
+      rows.push([s.number || '', s.name || '', C.fyLabel(fy), ...items.map((it) => (e.items || {})[it] || ''), e.overall || '', eligLabelFor(e.staffId, fy), e.wish ? C.WISH_LABEL[e.wish] : '未回答', e.retireIntent ? e.retireText || 'あり' : '', e.evaluator || '', e.evaluatedAt || '', e.comment || '']);
     });
     writeWorkbook(`人事評価_${C.fyLabel(fy)}_${stamp()}.xlsx`, [{ name: '人事評価', rows }]);
   };
