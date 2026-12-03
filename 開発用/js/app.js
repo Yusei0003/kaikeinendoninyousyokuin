@@ -2962,7 +2962,7 @@ function renderIntent() {
     ['氏名', '所属・業務内容', '3年周期', '公募年度', '勤続', '人事評価', '再度の任用の可否', '本人の希望・退職の意向', `${fyShort(fy + 1)}年度の見込み`],
     rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}">
       <td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}<br><small class="muted">${escapeHtml(a.title)}・${C.KUBUN_LABEL[C.kubunOf(a)]}</small></td>
-      <td><strong>${year}年目</strong>${yearsCheckHtml(ev, year)}</td>
+      <td>${cycleYearSelect(a.staffId, fy, year)}${cycleYearNote(a.staffId, fy, ev, year)}</td>
       <td>${pfy === fy + 1 ? `<span class="badge warn">${fyShort(pfy)}.4 公募</span>` : pfy ? `${fyShort(pfy)}.4` : '-'}</td>
       <td>${serviceCell(a)}</td>
       <td>${C.hasGrades(ev) ? `<strong>${escapeHtml(ev.overall || '—')}</strong> ` : '<span class="muted">未入力</span> '}<button class="btn-small" data-eval-open="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button></td>
@@ -2973,9 +2973,37 @@ function renderIntent() {
   );
   const box = document.getElementById('intent-table');
   box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, { [s.dataset.key]: s.value })));
+  box.querySelectorAll('[data-cycle-staff]').forEach((sel) => (sel.onchange = () => {
+    const sid = sel.dataset.cycleStaff;
+    const res = C.setCycleYear(DATA, sid, fy, Number(sel.value));
+    if (!res.changed) return;
+    saveData();
+    const y = window.scrollY;
+    renderAll();
+    window.scrollTo(0, y);
+    const next = (res.nextAppts || []).length ? `　※${fyShort(fy + 1)}年度の任用が登録済みです。翌年度の年目も確認してください。` : '';
+    showToast(`${staffName(sid)}：${fyShort(fy)}年度の年目を ${res.from || '-'}年目 → ${res.to}年目 に直しました。${next}`);
+  }));
   box.querySelectorAll('[data-eval-open]').forEach((b) => (b.onclick = () => openEvalForm(b.dataset.evalOpen, fy)));
 }
 /** 人事評価の一覧の会計年度任用年数がシステムと違ったときの記録（どちらに合わせたか） */
+/** 3年周期の年目を選んで直すプルダウン */
+function cycleYearSelect(staffId, fy, year) {
+  const max = Math.max(Number(DATA.settings.reappointLimit || 2) + 1, year || 0);
+  const opts = [];
+  for (let y = 1; y <= max; y++) opts.push(`<option value="${y}"${y === year ? ' selected' : ''}>${y}年目</option>`);
+  return `<select class="cycle-year-select${year > Number(DATA.settings.reappointLimit || 2) ? ' third' : ''}" data-cycle-staff="${staffId}" title="年目が違うときは選び直してください（その年度の任用の年目も直します）">${opts.join('')}</select>`;
+}
+/** 年目の注記：手で直した記録を優先し、なければ人事評価の一覧との突き合わせ結果 */
+function cycleYearNote(staffId, fy, ev, year) {
+  const st = staffById(staffId);
+  const m = st && st.cycleYearsManual && st.cycleYearsManual[fy];
+  if (m && Number(m.to) === Number(year)) {
+    const fileTxt = ev && ev.yearsCheck ? `・評価一覧 ${ev.yearsCheck.file}年目` : '';
+    return `<br><small class="years-note manual" title="「年目・任用意向」で手で直しました（${escapeHtml(C.formatDateJa(String(m.at).slice(0, 10)))}）">手で修正<br>（元 ${m.from || '-'}年目${fileTxt}）</small>`;
+  }
+  return yearsCheckHtml(ev, year);
+}
 function yearsCheckHtml(ev, year) {
   const c = ev && ev.yearsCheck;
   if (!c) return '';

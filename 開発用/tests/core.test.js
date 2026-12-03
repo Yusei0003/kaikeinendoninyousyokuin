@@ -1104,3 +1104,23 @@ test('照会一覧：本人の希望が未回答の職員を所属ごとにま�
   assert.strictEqual(C.warekiFullWidth('2026-12-03'), '令和８年１２月３日');
   assert.strictEqual(C.safeFileName('総務課/職員係'), '総務課_職員係');
 });
+
+test('3年周期の年目を手で直す：任用と年度ごとの年数をそろえ、元の年目を残す', () => {
+  const d = baseData();
+  d.staff.push({ id: 's2', number: '1002', name: '架空 太郎' });
+  const a = appt({ staffId: 's2', type: 'full', payType: 'monthly', yearInService: 2, recruitMethod: 'reappoint' });
+  const n = appt({ staffId: 's2', type: 'full', payType: 'monthly', start: '2027-04-01', end: '2028-03-31', fiscalYear: 2027, yearInService: 3 });
+  d.appointments.push(a, n);
+  let r = C.setCycleYear(d, 's2', 2026, 1, '2026-12-03T00:00:00Z');
+  assert.deepStrictEqual([r.changed, r.from, r.to, r.nextAppts.length], [true, 2, 1, 1]);
+  assert.deepStrictEqual([a.yearInService, a.recruitMethod, C.yearInServiceOf(d, a)], [1, 'public', 1]);
+  assert.strictEqual(d.staff[1].cycleYears[2026], 1);
+  assert.deepStrictEqual(d.staff[1].cycleYearsManual[2026], { from: 2, to: 1, at: '2026-12-03T00:00:00Z' });
+  // もう一度直しても「元」は最初の値のまま。元に戻すと記録を消す
+  C.setCycleYear(d, 's2', 2026, 3);
+  assert.strictEqual(d.staff[1].cycleYearsManual[2026].from, 2);
+  assert.strictEqual(C.publicRecruitFy(d, a, d.settings), 2027);
+  C.setCycleYear(d, 's2', 2026, 2);
+  assert.strictEqual(d.staff[1].cycleYearsManual[2026], undefined);
+  assert.strictEqual(C.setCycleYear(d, 's2', 2026, 2).changed, false);
+});

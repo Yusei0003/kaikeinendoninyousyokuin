@@ -2101,6 +2101,33 @@
     const y = st && st.cycleYears ? Number(st.cycleYears[fy]) : 0;
     return y > 0 ? y : null;
   }
+  /**
+   * 3年周期の年目を手で直す（「年目・任用意向」から）。
+   * その年度の任用（取消以外）の年目と、職員の年度ごとの年数をそろえ、直した記録（元の年目・日時）を残す。
+   * 戻り値：{ changed, from, to, nextAppts }（nextAppts は翌年度に登録済みの任用。年目の確認用）
+   */
+  function setCycleYear(data, staffId, fy, year, atISO) {
+    const to = Number(year);
+    const st = staffOf(data, staffId);
+    if (!st || !(to > 0)) return { changed: false };
+    const from = systemCycleYear(data, staffId, fy);
+    const appts = data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy));
+    if (from === to && appts.every((a) => Number(a.yearInService) === to)) return { changed: false, from, to };
+    for (const a of appts) {
+      a.yearInService = to;
+      a.recruitMethod = to >= 2 ? 'reappoint' : 'public';
+    }
+    st.cycleYears = { ...(st.cycleYears || {}), [fy]: to };
+    const prev = st.cycleYearsManual && st.cycleYearsManual[fy];
+    // 元の年目は最初に直す前の値を残す（何度直しても「元」は変わらない）。元に戻したら記録を消す
+    const orig = prev ? prev.from : from;
+    const manual = { ...(st.cycleYearsManual || {}) };
+    if (orig === to) delete manual[fy];
+    else manual[fy] = { from: orig, to, at: atISO || new Date().toISOString() };
+    st.cycleYearsManual = manual;
+    const nextAppts = data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy) + 1);
+    return { changed: true, from, to, nextAppts };
+  }
   /** 再度の任用の希望：希望する→yes、希望しない→no、空欄→''（不明な書き方は raw のまま返す） */
   function parseWish(v) {
     const s = String(v == null ? '' : v).normalize('NFKC').replace(/\s/g, '');
@@ -2867,7 +2894,7 @@
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,

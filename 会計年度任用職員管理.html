@@ -714,6 +714,9 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
 .badge.error { background: var(--danger); color: #fff; }
 .years-note { color: #4b5563; line-height: 1.3; display: inline-block; margin-top: 2px; }
 .years-note.file { color: var(--danger); }
+.years-note.manual { color: var(--primary); font-weight: 600; }
+.cycle-year-select { font-size: 14px; font-weight: 700; padding: 3px 6px; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; background: #fff; }
+.cycle-year-select.third { border-color: var(--warning-border); background: var(--warning-bg); }
 /* 本人の希望：希望する＝普通、希望しない＝少し目立つ、未回答＝目立つ */
 select.intent-select.wish-yes { border-color: var(--border); background: #fff; }
 select.intent-select.wish-no { border-color: var(--warning-border); background: var(--warning-bg); }
@@ -860,7 +863,7 @@ select.intent-select.wish-empty { border: 2px solid var(--danger); background: v
           <button class="btn-secondary" id="btn-intent-export">Excelに書き出す</button>
         </div>
       </div>
-      <p class="hint">対象年度に任用のある<strong>フルタイム・パート（月額）</strong>の職員（パートの日額・時間額は対象外）について、3年周期の何年目か・勤続・公募年度を確認し、<strong>再度の任用の可否は年目で判定</strong>します（3年目でなければ「可」、3年目は「不可」で翌年度は公募）。<strong>本人の希望</strong>はその場で選んで入力できます（選ぶと自動で保存。未回答は赤、希望しないは黄色で表示）。（市マニュアル第Ⅷ章2では、再度の任用は人事評価の結果と本人の希望により判断するとされています。評語は参考として表示します。）3年目の職員は翌年度は公募の対象です（本人の応募は可）。</p>
+      <p class="hint">対象年度に任用のある<strong>フルタイム・パート（月額）</strong>の職員（パートの日額・時間額は対象外）について、3年周期の何年目か・勤続・公募年度を確認し（<strong>年目が違うときは「3年周期」の欄で選び直せます</strong>。その年度の任用の年目も直り、「手で修正（元 ○年目）」と表示）、<strong>再度の任用の可否は年目で判定</strong>します（3年目でなければ「可」、3年目は「不可」で翌年度は公募）。<strong>本人の希望</strong>はその場で選んで入力できます（選ぶと自動で保存。未回答は赤、希望しないは黄色で表示）。（市マニュアル第Ⅷ章2では、再度の任用は人事評価の結果と本人の希望により判断するとされています。評語は参考として表示します。）3年目の職員は翌年度は公募の対象です（本人の応募は可）。</p>
       <p class="import-source-note">「人事評価の一覧を取り込む」で、会計年度任用年数・本人の希望（再度の任用）・退職の意向をまとめて入れられます。<strong>注意：人事評価の一覧（「会計年度任用職員_評価一覧」のExcel）は、係長からもらってください。</strong></p>
       <div id="intent-summary" class="mini-stats"></div>
       <p class="muted" id="intent-excluded"></p>
@@ -3285,6 +3288,33 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     const y = st && st.cycleYears ? Number(st.cycleYears[fy]) : 0;
     return y > 0 ? y : null;
   }
+  /**
+   * 3年周期の年目を手で直す（「年目・任用意向」から）。
+   * その年度の任用（取消以外）の年目と、職員の年度ごとの年数をそろえ、直した記録（元の年目・日時）を残す。
+   * 戻り値：{ changed, from, to, nextAppts }（nextAppts は翌年度に登録済みの任用。年目の確認用）
+   */
+  function setCycleYear(data, staffId, fy, year, atISO) {
+    const to = Number(year);
+    const st = staffOf(data, staffId);
+    if (!st || !(to > 0)) return { changed: false };
+    const from = systemCycleYear(data, staffId, fy);
+    const appts = data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy));
+    if (from === to && appts.every((a) => Number(a.yearInService) === to)) return { changed: false, from, to };
+    for (const a of appts) {
+      a.yearInService = to;
+      a.recruitMethod = to >= 2 ? 'reappoint' : 'public';
+    }
+    st.cycleYears = { ...(st.cycleYears || {}), [fy]: to };
+    const prev = st.cycleYearsManual && st.cycleYearsManual[fy];
+    // 元の年目は最初に直す前の値を残す（何度直しても「元」は変わらない）。元に戻したら記録を消す
+    const orig = prev ? prev.from : from;
+    const manual = { ...(st.cycleYearsManual || {}) };
+    if (orig === to) delete manual[fy];
+    else manual[fy] = { from: orig, to, at: atISO || new Date().toISOString() };
+    st.cycleYearsManual = manual;
+    const nextAppts = data.appointments.filter((a) => a.staffId === staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy) + 1);
+    return { changed: true, from, to, nextAppts };
+  }
   /** 再度の任用の希望：希望する→yes、希望しない→no、空欄→''（不明な書き方は raw のまま返す） */
   function parseWish(v) {
     const s = String(v == null ? '' : v).normalize('NFKC').replace(/\s/g, '');
@@ -4051,7 +4081,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,
@@ -7044,7 +7074,7 @@ function renderIntent() {
     ['氏名', '所属・業務内容', '3年周期', '公募年度', '勤続', '人事評価', '再度の任用の可否', '本人の希望・退職の意向', `${fyShort(fy + 1)}年度の見込み`],
     rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}">
       <td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}<br><small class="muted">${escapeHtml(a.title)}・${C.KUBUN_LABEL[C.kubunOf(a)]}</small></td>
-      <td><strong>${year}年目</strong>${yearsCheckHtml(ev, year)}</td>
+      <td>${cycleYearSelect(a.staffId, fy, year)}${cycleYearNote(a.staffId, fy, ev, year)}</td>
       <td>${pfy === fy + 1 ? `<span class="badge warn">${fyShort(pfy)}.4 公募</span>` : pfy ? `${fyShort(pfy)}.4` : '-'}</td>
       <td>${serviceCell(a)}</td>
       <td>${C.hasGrades(ev) ? `<strong>${escapeHtml(ev.overall || '—')}</strong> ` : '<span class="muted">未入力</span> '}<button class="btn-small" data-eval-open="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button></td>
@@ -7055,9 +7085,37 @@ function renderIntent() {
   );
   const box = document.getElementById('intent-table');
   box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, { [s.dataset.key]: s.value })));
+  box.querySelectorAll('[data-cycle-staff]').forEach((sel) => (sel.onchange = () => {
+    const sid = sel.dataset.cycleStaff;
+    const res = C.setCycleYear(DATA, sid, fy, Number(sel.value));
+    if (!res.changed) return;
+    saveData();
+    const y = window.scrollY;
+    renderAll();
+    window.scrollTo(0, y);
+    const next = (res.nextAppts || []).length ? `　※${fyShort(fy + 1)}年度の任用が登録済みです。翌年度の年目も確認してください。` : '';
+    showToast(`${staffName(sid)}：${fyShort(fy)}年度の年目を ${res.from || '-'}年目 → ${res.to}年目 に直しました。${next}`);
+  }));
   box.querySelectorAll('[data-eval-open]').forEach((b) => (b.onclick = () => openEvalForm(b.dataset.evalOpen, fy)));
 }
 /** 人事評価の一覧の会計年度任用年数がシステムと違ったときの記録（どちらに合わせたか） */
+/** 3年周期の年目を選んで直すプルダウン */
+function cycleYearSelect(staffId, fy, year) {
+  const max = Math.max(Number(DATA.settings.reappointLimit || 2) + 1, year || 0);
+  const opts = [];
+  for (let y = 1; y <= max; y++) opts.push(`<option value="${y}"${y === year ? ' selected' : ''}>${y}年目</option>`);
+  return `<select class="cycle-year-select${year > Number(DATA.settings.reappointLimit || 2) ? ' third' : ''}" data-cycle-staff="${staffId}" title="年目が違うときは選び直してください（その年度の任用の年目も直します）">${opts.join('')}</select>`;
+}
+/** 年目の注記：手で直した記録を優先し、なければ人事評価の一覧との突き合わせ結果 */
+function cycleYearNote(staffId, fy, ev, year) {
+  const st = staffById(staffId);
+  const m = st && st.cycleYearsManual && st.cycleYearsManual[fy];
+  if (m && Number(m.to) === Number(year)) {
+    const fileTxt = ev && ev.yearsCheck ? `・評価一覧 ${ev.yearsCheck.file}年目` : '';
+    return `<br><small class="years-note manual" title="「年目・任用意向」で手で直しました（${escapeHtml(C.formatDateJa(String(m.at).slice(0, 10)))}）">手で修正<br>（元 ${m.from || '-'}年目${fileTxt}）</small>`;
+  }
+  return yearsCheckHtml(ev, year);
+}
 function yearsCheckHtml(ev, year) {
   const c = ev && ev.yearsCheck;
   if (!c) return '';

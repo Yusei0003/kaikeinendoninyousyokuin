@@ -701,6 +701,9 @@ tbody tr.row-years-diff td:first-child { box-shadow: inset 4px 0 0 var(--danger)
 .badge.error { background: var(--danger); color: #fff; }
 .years-note { color: #4b5563; line-height: 1.3; display: inline-block; margin-top: 2px; }
 .years-note.file { color: var(--danger); }
+.years-note.manual { color: var(--primary); font-weight: 600; }
+.cycle-year-select { font-size: 14px; font-weight: 700; padding: 3px 6px; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; background: #fff; }
+.cycle-year-select.third { border-color: var(--warning-border); background: var(--warning-bg); }
 /* 本人の希望：希望する＝普通、希望しない＝少し目立つ、未回答＝目立つ */
 select.intent-select.wish-yes { border-color: var(--border); background: #fff; }
 select.intent-select.wish-no { border-color: var(--warning-border); background: var(--warning-bg); }
