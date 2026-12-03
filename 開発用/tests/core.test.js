@@ -993,3 +993,38 @@ test('給料表：当てはめを選び直す・当てはめない', () => {
   C.applySalaryRevision(d, v, '2026-12-01', d.settings, { x: { salaryTable: '行政職一', salaryGrade: 1, salaryStep: 5 } });
   assert.deepStrictEqual([d.appointments[0].salaryStep, d.appointments[0].baseAmount, d.appointments[0].payAmount], [5, 210000, 210000]);
 });
+
+test('人事評価の一覧：見出しの名前で読む（列の並びが変わっても読める）', () => {
+  const head = ['職員番号', '身分', '氏名', 'フリガナ', '所属名', '職名', '年度', '期', '-1', '合計', '評価', '総合評価', '会計年度任用年数', '再度の任用の希望', '退職の意向', '評価年月日', '一次評価者職', '一次評価者氏名'];
+  const rows = [
+    ['9001', 'フル', '架空　花子', 'ｶｸｳ ﾊﾅｺ', '総務課', '事務員', 'R8', '下期', 7, 39, 'C', '問題なく業務を遂行している。', 3, '希望する', '', '2026-10-30', '総務課長', '見本一郎'],
+    ['9002', 'パート(月額)', '見本　太郎', '', '会計課', '事務員', 'R8', '下期', '', '退職', '退職', '', 1, '', '', '', '', ''],
+    ['9003', 'フル', '例示　次郎', '', '市民課', '事務員', 'R8', '上期', '', 46, 'B', '', 2, '希望しない', '有（家庭の事情）', '', '', ''],
+  ];
+  const check = (h, rs) => {
+    const r = C.parseHyokaIchiran([h, ...rs], C.emptyData().settings);
+    assert.strictEqual(r.error, undefined);
+    const by = Object.fromEntries(r.records.map((x) => [x.number, x]));
+    assert.deepStrictEqual([by['9001'].years, by['9001'].wish, by['9001'].retireIntent, by['9001'].grade, by['9001'].total, by['9001'].fiscalYear, by['9001'].period, by['9001'].evaluatedAt], [3, 'yes', false, 'C', 39, 2026, '下期', '2026-10-30']);
+    assert.strictEqual(by['9001'].comment, '問題なく業務を遂行している。');
+    assert.strictEqual(by['9001'].evaluator, '一次：総務課長 見本一郎');
+    assert.deepStrictEqual([by['9002'].retiredMark, by['9002'].grade, by['9002'].wish], [true, '', '']);
+    assert.deepStrictEqual([by['9003'].years, by['9003'].wish, by['9003'].retireIntent, by['9003'].retireText], [2, 'no', true, '有（家庭の事情）']);
+    assert.ok(r.ignored.includes('-1'));
+    assert.deepStrictEqual(r.missing, []);
+  };
+  check(head, rows);
+  // 列の並びを入れ替えても同じ結果
+  const order = head.map((_, i) => i).reverse();
+  check(order.map((i) => head[i]), rows.map((row) => order.map((i) => row[i])));
+  // 退職の意向・希望の書き方
+  assert.deepStrictEqual(['', '無', 'なし', '有', '退職したい'].map((v) => C.parseRetireIntent(v).flag), [false, false, false, true, true]);
+  assert.deepStrictEqual(['希望する', '希望しない', '', '有', '無'].map((v) => C.parseWish(v).value), ['yes', 'no', '', 'yes', 'no']);
+  // 退職の意向があれば翌年度は「残らない見込み」
+  const d = baseData();
+  d.appointments.push(appt({ id: 'a1' }));
+  d.evaluations.push({ id: 'e', staffId: 's1', fiscalYear: 2026, recommend: 'yes', wish: 'yes', retireIntent: true, retireText: '有' });
+  const st = C.continuationStatus(d, d.appointments[0], d.settings);
+  assert.deepStrictEqual([st.code, st.detail], ['leave_expected', '退職の意向あり']);
+  assert.ok(C.buildNextYearPlan(d, 2026, d.settings)[0].reasons.includes('退職の意向あり'));
+});

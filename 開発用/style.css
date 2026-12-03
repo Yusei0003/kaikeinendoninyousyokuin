@@ -684,3 +684,9 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
 }
 .header-backup { white-space: nowrap; align-self: flex-start; }
 .header-row > div:first-child { flex: 1 1 420px; min-width: 0; }
+.hyoka-cols { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
+.hyoka-col { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; background: #fff; }
+.hyoka-col small { color: var(--muted); font-size: 11px; }
+.hyoka-col.key { border-color: #c7d7fb; background: #f5f8ff; font-weight: 600; }
+.retire-flag { margin-top: 4px; }
+.retire-text { display: block; max-width: 14em; white-space: normal; line-height: 1.4; margin-top: 2px; }

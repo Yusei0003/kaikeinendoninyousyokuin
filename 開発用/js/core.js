@@ -1350,6 +1350,7 @@
       if (!ev || !ev.recommend) { recommend = false; reasons.push('再度の任用の可否が未入力'); }
       else if (ev.recommend === 'no') { recommend = false; reasons.push('再度の任用：不可'); }
       else if (ev.recommend === 'hold') { recommend = false; reasons.push('再度の任用：要検討'); }
+      if (ev && ev.retireIntent) { recommend = false; reasons.push('退職の意向あり'); }
       if (!ev || !ev.wish) { recommend = false; reasons.push('本人の希望が未確認'); }
       else if (ev.wish === 'no') { recommend = false; reasons.push('本人が再度の任用を希望していない'); }
       if (!hasGrades(ev)) reasons.push(`${fyLabel(fy)}の人事評価（評語）が未入力`);
@@ -1398,6 +1399,8 @@
     if (next.length) return mk('stay', next.some((a) => a.recruitMethod === 'public') ? '公募で採用' : '再度の任用');
     if (appt.retireType) return mk('leave', `${RETIRE_LABEL[appt.retireType] || ''}${appt.retireDate ? `（${toWarekiShort(appt.retireDate)}）` : ''}`);
     const ev = evaluationFor(data, appt.staffId, fy);
+    if (ev && ev.retireIntent) return mk('leave_expected', '退職の意向あり');
+    if (ev && ev.retiredMark) return mk('leave_expected', '人事評価の一覧で「退職」');
     if (ev && ev.wish === 'no') return mk('leave_expected', '本人が希望しない');
     if (ev && ev.recommend === 'no') return mk('leave_expected', '再度の任用：不可');
     if (publicRecruitFy(data, appt, settings) === nextFy) return mk('public', `${yearInServiceOf(data, appt)}年目のため${toWarekiShort(fiscalYearStart(nextFy))}は公募`);
@@ -2049,6 +2052,113 @@
     }
     return { records, skipped, excludedCount, headerRow, map };
   }
+  /* ------------------------------------------------------------
+   * 人事評価の一覧（人事システムの「会計年度任用職員_評価一覧」）
+   * 列の並びは年ごとに変わることがあるため、見出しの名前で列を探す（順番には頼らない）。
+   * 取り出す情報：会計年度任用年数（3年周期の年目）・再度の任用の希望・退職の意向・評語・合計点・評価コメント・評価者
+   * ------------------------------------------------------------ */
+  const HYOKA_COLUMNS = [
+    ['number', '職員番号', (h) => h === '職員番号' || h === '番号'],
+    ['kubun', '身分', (h) => h === '身分' || h === '区分'],
+    ['name', '氏名', (h) => h === '氏名'],
+    ['kana', 'フリガナ', (h) => h === 'フリガナ' || h === 'ふりがな' || h === 'カナ'],
+    ['dept', '所属名', (h) => h === '所属名' || h === '所属'],
+    ['title', '職名', (h) => h === '職名'],
+    ['fy', '年度', (h) => h === '年度' || h === '評価年度'],
+    ['period', '期', (h) => h === '期' || h === '評価期間'],
+    ['total', '合計', (h) => h === '合計' || h === '合計点'],
+    ['grade', '評価', (h) => h === '評価' || h === '評語'],
+    ['overall', '総合評価', (h) => h === '総合評価' || h === '所見' || h === '総合所見'],
+    ['years', '会計年度任用年数', (h) => h.startsWith('会計年度任用年数') || h === '任用年数'],
+    ['wish', '再度の任用の希望', (h) => (h.includes('再度の任用') || h.includes('再任用')) && h.includes('希望')],
+    ['retire', '退職の意向', (h) => h.includes('退職') && h.includes('意向')],
+    ['evalDate', '評価年月日', (h) => h === '評価年月日' || h === '評価日'],
+    ['ev1Title', '一次評価者職', (h) => h === '一次評価者職'],
+    ['ev1Name', '一次評価者氏名', (h) => h === '一次評価者氏名' || h === '一次評価者'],
+    ['ev2Title', '二次評価者職', (h) => h === '二次評価者職'],
+    ['ev2Name', '二次評価者氏名', (h) => h === '二次評価者氏名' || h === '二次評価者'],
+  ];
+  /** 再度の任用の希望：希望する→yes、希望しない→no、空欄→''（不明な書き方は raw のまま返す） */
+  function parseWish(v) {
+    const s = String(v == null ? '' : v).normalize('NFKC').replace(/\s/g, '');
+    if (!s) return { value: '', raw: '' };
+    if (/しない|しません|無|なし|否|×/.test(s)) return { value: 'no', raw: s };
+    if (/希望|する|有|あり|可|○|〇/.test(s)) return { value: 'yes', raw: s };
+    return { value: '', raw: s };
+  }
+  /** 退職の意向：空欄・「無」「なし」などは意向なし。それ以外（有・あり・退職する・文章）は意向あり */
+  function parseRetireIntent(v) {
+    const text = String(v == null ? '' : v).trim();
+    const s = text.normalize('NFKC').replace(/\s/g, '');
+    if (!s) return { flag: false, text: '' };
+    if (/^(無|無し|なし|ない|ありません|しない|-|ー|－|×)$/.test(s)) return { flag: false, text };
+    return { flag: true, text };
+  }
+  function parseHyokaIchiran(rows, settings) {
+    let headerRow = -1;
+    const map = {};
+    const headers = [];
+    for (let r = 0; r < Math.min(rows.length, 10); r++) {
+      const hs = (rows[r] || []).map((h) => String(h == null ? '' : h).normalize('NFKC').replace(/\s/g, ''));
+      if (!hs.includes('氏名') || !hs.some((h) => HYOKA_COLUMNS.some(([f, , t]) => ['years', 'wish', 'retire', 'grade', 'overall'].includes(f) && t(h)))) continue;
+      headerRow = r;
+      hs.forEach((h, i) => {
+        headers.push(h);
+        const hit = HYOKA_COLUMNS.find(([f, , t]) => map[f] === undefined && h && t(h));
+        if (hit) map[hit[0]] = i;
+      });
+      break;
+    }
+    if (headerRow < 0) return { records: [], skipped: [], error: '「氏名」と「会計年度任用年数」「再度の任用の希望」「退職の意向」「評価」のいずれかの見出しがある行が見つかりません。人事評価の一覧か確認してください。' };
+    const get = (row, f) => (map[f] === undefined ? '' : row[map[f]]);
+    const scale = (settings && settings.gradeScale) || ['S', 'A', 'B', 'C', 'D'];
+    const isGrade = (v) => scale.includes(String(v == null ? '' : v).normalize('NFKC').trim().toUpperCase());
+    const body = rows.slice(headerRow + 1).filter((row) => (row || []).some((c) => c != null && c !== ''));
+    // 「総合評価」の列が評語（S〜D）だけなら評語、文章なら評価コメントとして読む
+    const overallIsGrade = map.overall !== undefined && body.some((row) => cellText(get(row, 'overall'))) && body.every((row) => !cellText(get(row, 'overall')) || isGrade(get(row, 'overall')));
+    const records = [];
+    const skipped = [];
+    for (let r = headerRow + 1; r < rows.length; r++) {
+      const row = rows[r] || [];
+      if (!row.some((c) => c != null && c !== '')) continue;
+      const name = cellText(get(row, 'name'));
+      const number = cellText(get(row, 'number'));
+      if (!name && !number) { skipped.push({ row: r + 1, reason: '職員番号・氏名が空欄' }); continue; }
+      const notes = [];
+      const yearsText = String(get(row, 'years') == null ? '' : get(row, 'years')).normalize('NFKC').replace(/[^0-9]/g, '');
+      const years = yearsText ? Number(yearsText) : '';
+      const wish = parseWish(get(row, 'wish'));
+      if (wish.raw && !wish.value) notes.push(`再度の任用の希望「${wish.raw}」を読み取れません`);
+      const retire = parseRetireIntent(get(row, 'retire'));
+      const gradeRaw = cellText(overallIsGrade ? get(row, 'overall') : get(row, 'grade')).normalize('NFKC').toUpperCase();
+      const grade = isGrade(gradeRaw) ? gradeRaw : '';
+      const retiredMark = /退職/.test(gradeRaw) || /退職/.test(cellText(get(row, 'total')));
+      if (gradeRaw && !grade && !retiredMark) notes.push(`評価「${gradeRaw}」を読み取れません`);
+      const totalNum = Number(String(get(row, 'total') == null ? '' : get(row, 'total')).normalize('NFKC'));
+      const evaluator = [
+        cellText(get(row, 'ev1Title')) || cellText(get(row, 'ev1Name')) ? `一次：${[cellText(get(row, 'ev1Title')), cellText(get(row, 'ev1Name'))].filter(Boolean).join(' ')}` : '',
+        cellText(get(row, 'ev2Title')) || cellText(get(row, 'ev2Name')) ? `二次：${[cellText(get(row, 'ev2Title')), cellText(get(row, 'ev2Name'))].filter(Boolean).join(' ')}` : '',
+      ].filter(Boolean).join('／');
+      records.push({
+        _row: r + 1, _notes: notes, number, name, kana: cellText(get(row, 'kana')), kubunText: cellText(get(row, 'kubun')),
+        dept: cellText(get(row, 'dept')), title: cellText(get(row, 'title')),
+        fiscalYear: parseFiscalYear(get(row, 'fy')), period: cellText(get(row, 'period')),
+        total: get(row, 'total') !== '' && Number.isFinite(totalNum) ? totalNum : '', grade, retiredMark,
+        comment: overallIsGrade ? '' : cellText(get(row, 'overall')),
+        years, wish: wish.value, wishRaw: wish.raw, retireIntent: retire.flag, retireText: retire.text,
+        evaluatedAt: excelValueToISO(get(row, 'evalDate')), evaluator,
+      });
+    }
+    const used = new Set(Object.values(map));
+    return {
+      records, skipped, headerRow, map,
+      columns: HYOKA_COLUMNS.filter(([f]) => map[f] !== undefined).map(([f, label]) => ({ field: f, label, header: headers[map[f]], col: map[f] })),
+      missing: HYOKA_COLUMNS.filter(([f]) => ['years', 'wish', 'retire'].includes(f) && map[f] === undefined).map(([, label]) => label),
+      ignored: headers.filter((h, i) => h && !used.has(i)),
+      overallIsGrade,
+    };
+  }
+
   /** 名簿で職員を探す：職員番号 → 氏名と生年月日 → 氏名（1人に決まる場合） */
   function findStaffForMeibo(data, rec) {
     if (rec.number) {
@@ -2471,6 +2581,7 @@
     parsePeriod, toWarekiShort, parseNinyoIchiran, ninyoIchiranRows,
     hasSalaryRef, salaryRefLabel, parseSalaryTable, salaryTableSummary, salaryVersionAt, salaryAsOf, salaryAmount, matchSalary, planSalaryRevision, applySalaryRevision,
     CARRY_FIELDS, AUTO_FIELDS, previousAppointment, carryOverAppointment, appointmentAutoValues, fillAutoValues,
+    HYOKA_COLUMNS, parseWish, parseRetireIntent, parseHyokaIchiran,
     parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, hasAppointmentOn,
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
