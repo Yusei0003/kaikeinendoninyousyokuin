@@ -2379,7 +2379,7 @@
       steps: withGiketsu(YE_STEPS('記載例・任用予定者一覧を添付', '任用起案の合議・3/31退職者の書類の受付', '翌年度の任用一覧を確定、退職者の退職を登録', { kakutei: 'appoint' }, ['due2', 0], ['due2', 1]), 1) },
     { key: 'shikaku', title: '4月の資格取得・喪失手続き', src: 'okuri', kind: 'task', notice: [4, 1], noticeDir: 'none', noticeLabel: '任用開始', due: [4, 5], dueLabel: '期限',
       points: ['新規採用者の資格取得手続き（共済短期・厚生年金・雇用保険）', '退職者の社会保険等の喪失手続き（共済組合・厚生年金・雇用保険・総合事務組合）', '対象外の欄は、任用の「社会保険」「雇保／退手」の入力（未入力なら週時間からの目安）で決めています'],
-      tracker: { type: 'newHire', label: '新規採用者の資格取得', step: 'shutoku', store: 'hire', ins: true, items: ['共済(短期)', '厚生年金', '雇用保険'] },
+      tracker: { type: 'newHire', label: '新規採用者の資格取得', step: 'shutoku', store: 'hire', ins: true, items: ['共済(短期)', '厚生年金', '雇用保険'], fromAppt: true },
       tracker2: { type: 'retire', label: '退職者の資格喪失', step: 'soshitsu', store: 'soshitsu', ins: true, items: ['共済組合', '厚生年金', '雇用保険', '総合事務組合'] },
       steps: [
         { key: 'shutoku', label: '新規採用者の資格取得手続き（共済短期・厚生年金・雇用保険）', at: ['due', 0], tab: 'appoint' },
@@ -2440,6 +2440,152 @@
     if (item === '総合事務組合') return ins.emp !== '' && ins.emp !== '退手';
     return false;
   }
+  /* ------------------------------------------------------------
+   * 新規採用者の資格取得手続きの確認
+   * ------------------------------------------------------------ */
+  /** 資格取得の欄（年度替わり事務の「新規採用者の資格取得」と同じ） */
+  const SHUTOKU_ITEMS = ['共済(短期)', '厚生年金', '雇用保険'];
+  /**
+   * 新規採用（前日まで在職していない）の任用か。
+   * 前の任用が前日まで続いていれば継続。任用の履歴がないときは、人事システムの在職期間 → 職員名簿の採用日で判断する。
+   */
+  function isNewHire(data, a) {
+    if (!a || a.status === 'canceled' || !parseISO(a.start)) return false;
+    const prevDay = addDaysISO(a.start, -1);
+    const others = data.appointments.filter((b) => b.id !== a.id && b.staffId === a.staffId && b.status !== 'canceled' && b.start && b.start < a.start);
+    if (others.some((b) => !b.end || b.end >= prevDay)) return false;
+    if (others.length) return true; // 前の任用はあるが途切れている（再採用）
+    const st = staffOf(data, a.staffId);
+    const periods = st ? sortedPeriods(st, false) : [];
+    if (periods.length) return !periods.some((p) => p.start <= prevDay && (!p.end || p.end >= prevDay));
+    if (st && parseISO(st.hireDate)) return st.hireDate >= a.start;
+    return true;
+  }
+  /** 任用の資格取得手続きの記録（欄の名前 → 済にした日）。年度替わり事務で付けた記録も読む */
+  function shutokuRecord(data, a) {
+    const rec = { ...(a.shutoku || {}) };
+    const fy = fiscalYearOf(a.start);
+    // 以前の年度替わり事務（4月1日の採用者）の記録：yearEnd[年度].notices.*.hire[職員ID][欄の番号]
+    const ye = ((data.yearEnd || {})[fy] || {}).notices || {};
+    for (const n of Object.values(ye)) {
+      const old = n && n.hire && n.hire[a.staffId];
+      if (!old || a.start !== fiscalYearStart(fy)) continue;
+      SHUTOKU_ITEMS.forEach((it, i) => { if (old[i] && !rec[it]) rec[it] = true; });
+    }
+    return rec;
+  }
+  /** 資格取得手続きの状況（欄ごとの対象外・済） */
+  function shutokuStatus(data, a, settings) {
+    const ins = insuranceOf(data, a, settings);
+    const rec = shutokuRecord(data, a);
+    const ex = shutokuExplain(data, a, settings);
+    const items = SHUTOKU_ITEMS.map((name) => {
+      const e = ex.items.find((x) => x.name === name) || {};
+      return { name, na: e.need === 'no', need: e.need, reason: e.reason, basis: e.basis, doneAt: rec[name] || '' };
+    });
+    const left = items.filter((x) => !x.na && !x.doneAt).length;
+    return { ins, items, left, done: left === 0 };
+  }
+  /** 資格取得手続きを済にする／戻す */
+  function setShutoku(data, a, item, done, todayISO) {
+    const rec = shutokuRecord(data, a);
+    if (done) rec[item] = todayISO || toISO(new Date());
+    else delete rec[item];
+    a.shutoku = rec;
+    // 年度替わり事務の古い記録は使わない（任用の記録に一本化）
+    const fy = fiscalYearOf(a.start);
+    const ye = ((data.yearEnd || {})[fy] || {}).notices || {};
+    for (const n of Object.values(ye)) if (n && n.hire && n.hire[a.staffId]) delete n.hire[a.staffId];
+    return rec;
+  }
+  /**
+   * 資格取得手続きの説明（任用の判定と同じ根拠で、なぜ必要か・対象外かを示す）。
+   * 戻り値：{ items:[{ name, need: 'yes'|'no'|'check', reason, basis }], switches:[{ label, date, basis }], summary }
+   */
+  function shutokuExplain(data, a, settings) {
+    const S = settings || data.settings || DEFAULT_SETTINGS;
+    const h = hoursOf(a);
+    const days = parseISO(a.start) && parseISO(a.end) ? diffDays(a.start, a.end) + 1 : 0;
+    const full = a.type === 'full';
+    // 任用に入っている値が判定と同じなら判定の理由を、違えば「手で入れた値」として示す
+    const pick = (stored, sugg) => (stored && (!sugg || stored !== sugg.value) ? { value: stored, sure: true, manual: true, judged: sugg ? sugg.value : '' } : sugg);
+    const soc = pick(a.socialIns, suggestSocialIns(data, a, S));
+    const emp = pick(a.empIns, suggestEmpIns(data, a, S));
+    const hTxt = h == null ? '週の勤務時間が未入力' : `週${h}時間`;
+    // 社会保険（共済組合（短期）・厚生年金）
+    let socNeed;
+    let socReason;
+    if (!soc) { socNeed = 'check'; socReason = `${hTxt}のため判定できません。任用の「週の勤務時間」を入れてください（対象として残しています）。`; }
+    else if (soc.manual) { socNeed = soc.value === '無' ? 'no' : 'yes'; socReason = `任用の入力で社会保険が「${soc.value}」になっています${soc.judged ? `（判定では「${soc.judged}」）` : ''}。`; }
+    else if (full) { socNeed = 'yes'; socReason = 'フルタイムのため、任用の日から加入します。'; }
+    else if (soc.value === '無') { socNeed = 'no'; socReason = `${hTxt}（20時間未満）のため対象外です。`; }
+    else if (!soc.sure) { socNeed = 'check'; socReason = `${hTxt}（20時間以上${S.socialInsHours}時間未満）：賃金月額8.8万円以上・雇用期間1年以上見込み・学生でない の要件を満たせば加入します。`; }
+    else { socNeed = 'yes'; socReason = `${hTxt}（${S.socialInsHours}時間以上）のため加入します。`; }
+    // 雇用保険
+    let empNeed;
+    let empReason;
+    if (!emp) { empNeed = 'check'; empReason = `${hTxt}のため判定できません。任用の「週の勤務時間」を入れてください（対象として残しています）。`; }
+    else if (emp.manual) { empNeed = emp.value === '雇用保険' ? 'yes' : 'no'; empReason = `任用の入力で雇保／退手が「${emp.value}」になっています${emp.judged ? `（判定では「${emp.judged}」）` : ''}。${emp.value === '退手' ? '退職手当（総合事務組合）の対象のため雇用保険は対象外です。' : ''}`; }
+    else if (full) { empNeed = emp.value === '退手' ? 'no' : 'yes'; empReason = emp.value === '退手' ? 'フルタイムの継続で退職手当（総合事務組合）の対象のため、雇用保険は対象外です。' : 'フルタイムのため、任用の日から加入します（のちに退職手当へ切り替わります）。'; }
+    else if (emp.value === '雇用保険') { empNeed = 'yes'; empReason = `${hTxt}（${S.empInsHours}時間以上）かつ任期${days}日（31日以上）のため加入します。`; }
+    else { empNeed = 'no'; empReason = h != null && h < Number(S.empInsHours) ? `${hTxt}（${S.empInsHours}時間未満）のため対象外です。` : `任期${days}日（31日未満）のため対象外です。`; }
+    const items = [
+      { name: '共済(短期)', need: socNeed, reason: socReason, basis: '市マニュアル第Ⅶ章1' },
+      { name: '厚生年金', need: socNeed, reason: socReason, basis: '市マニュアル第Ⅶ章1' },
+      { name: '雇用保険', need: empNeed, reason: empReason, basis: '市マニュアル第Ⅶ章2' },
+    ];
+    // フルタイム：今後の切替（そのときに改めて手続き）
+    const switches = [];
+    if (full) {
+      const sw = fullTimeSwitchDates(data, a, S);
+      if (sw) {
+        switches.push({ label: '雇用保険 → 退職手当（総合事務組合）', date: sw.taishu, basis: `必要日数以上の月が引き続いて${S.taishuMonths}月を超えた日（総合事務組合 退職手当支給条例第2条）` });
+        switches.push({ label: '共済組合（短期）→ 共済組合', date: sw.kyosai, basis: `必要日数以上の月が引き続き${S.kyosaiMonths}月を超えた日（【国】地方公務員等共済組合法）` });
+      }
+    }
+    const need = items.filter((x) => x.need !== 'no').map((x) => x.name);
+    return { items, switches, need, kubun: KUBUN_LABEL[kubunOf(a)], hours: h, days };
+  }
+  /** 期間内に採用日がある新規採用者と資格取得手続きの状況（採用日順） */
+  function newHireShutokuList(data, fromISO, toISO_, settings) {
+    return data.appointments
+      .filter((a) => a.status !== 'canceled' && a.start && a.start >= fromISO && a.start <= toISO_ && isNewHire(data, a))
+      .sort((x, y) => (x.start < y.start ? -1 : x.start > y.start ? 1 : 0))
+      .map((a) => ({ appt: a, staff: staffOf(data, a.staffId) || {}, ...shutokuStatus(data, a, settings) }));
+  }
+
+  /* ------------------------------------------------------------
+   * 採用試験の合格者をまとめて任用登録
+   * ------------------------------------------------------------ */
+  /** 合格者と同一人物の職員（台帳にいれば）：氏名（空白を除く）と生年月日で照合 */
+  function findStaffForApplicant(data, app) {
+    if (app.staffId) { const s = staffOf(data, app.staffId); if (s) return s; }
+    const key = String(app.name || '').replace(/[\s　]/g, '');
+    if (!key) return null;
+    return data.staff.find((s) => String(s.name || '').replace(/[\s　]/g, '') === key && (!app.birth || !s.birth || s.birth === app.birth)) || null;
+  }
+  /** 合格者の任用の既定値（試験の所属・職・区分、試験日の翌年度の4/1〜3/31） */
+  function hireDefaults(exam) {
+    const fy = exam.examDate && parseISO(exam.examDate) ? fiscalYearOf(exam.examDate) + 1 : fiscalYearOf(toISO(new Date())) + 1;
+    return { dept: exam.dept || '', title: exam.title || '', kubun: exam.type === 'full' ? 'full' : 'part_monthly', start: fiscalYearStart(fy), end: fiscalYearEnd(fy) };
+  }
+  /**
+   * 合格者の任用（下書き）を作る。台帳にいなければ職員も作る（data にはまだ入れない）。
+   * v：{ dept, title, kubun, start, end }
+   */
+  function hireDraftFromApplicant(data, exam, app, v, settings) {
+    const existing = findStaffForApplicant(data, app);
+    const staff = existing || { id: uid('st'), name: app.name, kana: app.kana || '', gender: app.gender || '', birth: app.birth || '', phone: app.phone || '', address: app.address || '', note: '', createdAt: new Date().toISOString() };
+    const draft = applyKubun({
+      id: uid('ap'), staffId: staff.id, recruitMethod: 'public', yearInService: 1,
+      dept: v.dept || '', workplace: v.dept || '', title: v.title || '', start: v.start, end: v.end,
+      fiscalYear: parseISO(v.start) ? fiscalYearOf(v.start) : '', status: '', renewals: [],
+      note: `${exam.name || '採用試験'} 合格`, examId: exam.id, createdAt: new Date().toISOString(),
+    }, v.kubun || 'part_monthly');
+    const tmp = { ...data, staff: existing ? data.staff : data.staff.concat([staff]), appointments: data.appointments.concat([draft]) };
+    fillAutoValues(tmp, draft, settings);
+    return { staff, isNewStaff: !existing, draft };
+  }
   /** 回答を受け付ける相手（課・職員）。保存済みの相手も残す */
   function yearEndTargets(data, fy, type, settings, saved) {
     const latest = latestAppointmentsOfFy(data, fy);
@@ -2463,11 +2609,10 @@
     } else if (type === 'retire' || type === 'newHire') {
       const list = type === 'retire'
         ? latest.filter((a) => a.end === fiscalYearEnd(fy) && ['leave', 'leave_expected', 'public'].includes(continuationStatus(data, a, settings).code))
-        : data.appointments.filter((a) => a.status !== 'canceled' && a.start === fiscalYearStart(fy + 1)
-          && !data.appointments.some((b) => b.staffId === a.staffId && b.status !== 'canceled' && b.end === fiscalYearEnd(fy)));
+        : data.appointments.filter((a) => a.status !== 'canceled' && a.start === fiscalYearStart(fy + 1) && isNewHire(data, a));
       const out = list.map((a) => {
         const s = data.staff.find((x) => x.id === a.staffId) || {};
-        return { key: a.staffId, label: s.name || '', sub: a.dept || '', ins: insuranceOf(data, a, settings) };
+        return { key: a.staffId, label: s.name || '', sub: a.dept || '', ins: insuranceOf(data, a, settings), appt: type === 'newHire' ? a : undefined };
       });
       for (const k of Object.keys(saved || {})) {
         if (!out.some((x) => x.key === k)) out.push({ key: k, label: (saved[k] && saved[k].label) || '', sub: (saved[k] && saved[k].sub) || '' });
@@ -2504,7 +2649,8 @@
         const saved = rec[store] || {};
         const targets = yearEndTargets(data, fy, tr.type, settings, saved);
         const rows = targets.map((t) => {
-          const r = saved[t.key] || {};
+          // 新規採用者の資格取得は任用に記録する（「状況・手続き」の資格取得の確認と同じ記録）
+          const r = tr.fromAppt && t.appt ? Object.fromEntries(tr.items.map((it, i) => [i, !!shutokuRecord(data, t.appt)[it]])) : saved[t.key] || {};
           const na = tr.items ? tr.items.map((it) => (tr.ins ? insuranceNa(it, t.ins) : false)) : [];
           const done = tr.items ? tr.items.every((_, i) => na[i] || r[i]) : r.s === 'done' || r.s === 'na';
           return { ...t, rec: r, na, done };
@@ -2930,7 +3076,7 @@
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,

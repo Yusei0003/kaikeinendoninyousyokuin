@@ -51,6 +51,13 @@
       <div id="home-years"></div>
     </div>
     <div class="card">
+      <div class="card-header-row"><h2>新規採用者の資格取得手続き</h2>
+        <label class="checkbox-label"><input type="checkbox" id="home-shutoku-done"> 済みの人も表示</label></div>
+      <p class="hint">採用日が90日前から翌年度末までの新規採用者（前日まで在職していなかった人）について、共済組合（短期）・厚生年金・雇用保険の資格取得手続きをチェックします。対象外かどうかは任用の勤務時間・社会保険・雇保／退手から判定します（市マニュアル第Ⅶ章1・2）。「説明・確認」で、なぜ必要か・対象外かを確認できます。4月1日の採用者は「年度替わり事務」のチェックと同じ記録です。</p>
+      <div id="home-shutoku-summary" class="mini-stats"></div>
+      <div id="home-shutoku"></div>
+    </div>
+    <div class="card">
       <h2>今後90日以内の手続き・確認</h2>
       <p class="hint">フルタイムの雇用保険→退職手当（必要日数以上の月が6月超）・共済組合（短期）→共済組合（同12月超）の切替、保育士の登録取消者確認の未済を表示します。</p>
       <div id="home-procedures"></div>
@@ -92,7 +99,8 @@
         <div class="row-actions">
           <label class="checkbox-label inline"><input type="checkbox" id="staff-fy-only" checked> 対象年度に任用のある職員のみ</label>
           <input type="search" id="staff-search" placeholder="番号・氏名・かなで検索">
-          <button class="btn-primary" id="btn-staff-add">職員を追加</button>
+          <button class="btn-primary" id="btn-staff-newhire" title="①職員の登録 → ②任用の登録 → ③資格取得手続の状況 の順に進みます">新規採用を登録</button>
+          <button class="btn-secondary" id="btn-staff-add">職員を追加</button>
           <button class="btn-secondary" id="btn-staff-import">職員名簿を貼り付けて取込</button>
         </div>
       </div>
@@ -116,6 +124,7 @@
             <option value="canceled">取消</option>
           </select>
           <label class="checkbox-label inline"><input type="checkbox" id="appoint-issue-only"> 要確認のみ</label>
+          <button class="btn-primary" id="btn-appoint-newhire" title="①職員の登録 → ②任用の登録 → ③資格取得手続の状況 の順に進みます">新規採用を登録</button>
           <button class="btn-primary" id="btn-appoint-add">任用を登録</button>
           <button class="btn-secondary" id="btn-appoint-next" title="「再度の任用」タブで、3年目でなく本人が「希望する」職員の翌年度の任用をまとめて作ります">翌年度の任用をまとめて作成</button>
           <button class="btn-secondary" id="btn-appoint-import">任用を取り込む</button>

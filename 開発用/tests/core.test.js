@@ -1153,3 +1153,56 @@ test('3年周期を直すと翌年度以降の任用の年目も直る（3年目
   C.setCycleYear(d2, 's1', 2026, 3, null, d2.settings);
   assert.deepStrictEqual([m1.yearInService, m1.recruitMethod, C.yearInServiceOf(d2, m1)], [1, 'public', 1]);
 });
+
+test('新規採用者の資格取得手続き：対象の判定・説明・チェック', () => {
+  const d = baseData();
+  d.staff.push({ id: 's2', name: '架空 太郎' }, { id: 's3', name: '見本 次郎' }, { id: 's4', name: '例示 三郎', hireDate: '2020-04-01' });
+  const full = appt({ staffId: 's2', type: 'full', payType: 'monthly', start: '2026-10-01', end: '2027-03-31', weeklyHours: 38.75 });
+  const short = appt({ staffId: 's3', type: 'part', payType: 'hourly', start: '2026-11-01', end: '2027-03-31', weeklyHours: 15 });
+  const prev = appt({ staffId: 's1', start: '2025-04-01', end: '2026-03-31', fiscalYear: 2025 });
+  const cont = appt({ staffId: 's1', start: '2026-04-01', end: '2027-03-31' });
+  const roster = appt({ staffId: 's4', start: '2026-04-01', end: '2027-03-31' });
+  d.appointments.push(full, short, prev, cont, roster);
+  // 前日まで任用がある・名簿の採用日が前 → 継続（新規採用ではない）
+  assert.deepStrictEqual([full, short, cont, roster].map((a) => C.isNewHire(d, a)), [true, true, false, false]);
+  // フルタイム：共済組合（短期）・厚生年金・雇用保険とも必要、今後の切替つき
+  const ex = C.shutokuExplain(d, full, d.settings);
+  assert.deepStrictEqual(ex.items.map((x) => x.need), ['yes', 'yes', 'yes']);
+  assert.match(ex.items[0].reason, /フルタイム/);
+  assert.strictEqual(ex.items[2].basis, '市マニュアル第Ⅶ章2');
+  assert.deepStrictEqual(ex.switches.map((x) => x.label), ['雇用保険 → 退職手当（総合事務組合）', '共済組合（短期）→ 共済組合']);
+  // 週15時間：社会保険・雇用保険とも対象外（理由に時間を示す）
+  const ex2 = C.shutokuExplain(d, short, d.settings);
+  assert.deepStrictEqual(ex2.items.map((x) => x.need), ['no', 'no', 'no']);
+  assert.match(ex2.items[0].reason, /週15時間（20時間未満）/);
+  assert.strictEqual(C.shutokuStatus(d, short, d.settings).done, true);
+  // チェック
+  assert.strictEqual(C.shutokuStatus(d, full, d.settings).left, 3);
+  C.setShutoku(d, full, '共済(短期)', true, '2026-10-02');
+  C.setShutoku(d, full, '厚生年金', true, '2026-10-02');
+  assert.deepStrictEqual(full.shutoku, { '共済(短期)': '2026-10-02', '厚生年金': '2026-10-02' });
+  assert.strictEqual(C.shutokuStatus(d, full, d.settings).left, 1);
+  C.setShutoku(d, full, '厚生年金', false);
+  assert.strictEqual(C.shutokuStatus(d, full, d.settings).left, 2);
+  const list = C.newHireShutokuList(d, '2026-04-01', '2028-03-31', d.settings);
+  assert.deepStrictEqual(list.map((x) => x.appt.staffId), ['s2', 's3']);
+  // 手で入れた値が判定と違うときは、その旨を示す
+  short.socialIns = '共済(短期)';
+  assert.match(C.shutokuExplain(d, short, d.settings).items[0].reason, /任用の入力で社会保険が「共済\(短期\)」.*判定では「無」/);
+});
+
+test('採用試験の合格者から任用の下書きを作る（台帳にいれば同一人物）', () => {
+  const d = baseData();
+  d.staff[0].birth = '1990-01-01';
+  const exam = { id: 'ex1', name: 'R9 事務補助員 選考', dept: '市民課', title: '事務補助員', type: 'part', examDate: '2027-01-20' };
+  const def = C.hireDefaults(exam);
+  assert.deepStrictEqual(def, { dept: '市民課', title: '事務補助員', kubun: 'part_monthly', start: '2027-04-01', end: '2028-03-31' });
+  const known = C.hireDraftFromApplicant(d, exam, { id: 'p1', name: '山田　花子', birth: '1990-01-01' }, def, d.settings);
+  assert.strictEqual(known.isNewStaff, false);
+  assert.strictEqual(known.staff.id, 's1');
+  const fresh = C.hireDraftFromApplicant(d, exam, { id: 'p2', name: '新人 一郎', kana: 'しんじん いちろう' }, { ...def, kubun: 'full' }, d.settings);
+  assert.strictEqual(fresh.isNewStaff, true);
+  assert.strictEqual(d.staff.length, 1); // data にはまだ入れない
+  assert.deepStrictEqual([fresh.draft.type, fresh.draft.recruitMethod, fresh.draft.yearInService, fresh.draft.fiscalYear, fresh.draft.examId], ['full', 'public', 1, 2027, 'ex1']);
+  assert.strictEqual(fresh.draft.socialIns, '共済(短期)'); // 自動の判定が入る
+});

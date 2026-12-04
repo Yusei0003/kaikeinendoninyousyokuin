@@ -710,3 +710,45 @@ select.intent-select.wish-no { border-color: var(--warning-border); background: 
 select.intent-select.wish-empty { border: 2px solid var(--danger); background: var(--error-bg); color: var(--danger); font-weight: 700; }
 .import-source-note { border: 1px solid var(--warning-border); border-left: 5px solid var(--warning-border); background: var(--warning-bg); border-radius: 6px; padding: 8px 12px; margin: 6px 0 10px; font-size: 13px; line-height: 1.7; }
 .shokai-files { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+/* 新規採用の流れ（①職員 → ②任用 → ③資格取得） */
+.hire-flow { display: flex; gap: 6px; list-style: none; margin: 0 0 12px; padding: 0; flex-wrap: wrap; }
+.hire-flow li { flex: 1 1 160px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px; background: #f1f5f9; color: #64748b; font-size: 13px; font-weight: 600; }
+.hire-flow li.now { background: var(--primary); color: #fff; }
+.hire-flow li.done { background: #e7f6ec; color: #166534; }
+.hire-flow-no { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; align-items: center; justify-content: center; background: rgba(255,255,255,.7); color: inherit; font-size: 12px; }
+.hire-flow li.now .hire-flow-no { background: #fff; color: var(--primary); }
+.shutoku-head { margin-bottom: 8px; line-height: 1.7; }
+.shutoku-lead { margin: 0 0 8px; font-size: 13px; }
+.shutoku-item { border: 1px solid var(--border); border-left: 5px solid var(--warning-border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+.shutoku-item.done { border-left-color: #22c55e; background: #f6fbf7; }
+.shutoku-item.na { border-left-color: #cbd5e1; background: #f8fafc; color: #64748b; }
+.shutoku-item-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.shutoku-check { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+.shutoku-check input { width: 18px; height: 18px; }
+.shutoku-reason { margin-top: 4px; font-size: 13px; line-height: 1.6; }
+.shutoku-switch { border: 1px dashed var(--border); border-radius: 8px; padding: 10px 12px; margin: 4px 0 8px; font-size: 13px; line-height: 1.7; }
+.shutoku-switch ul { margin: 4px 0; padding-left: 18px; }
+.shutoku-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.shutoku-cell { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.shutoku-cell input { width: 18px; height: 18px; }
+.shutoku-cell.check small { color: var(--danger); font-weight: 600; }
+.bulk-common { flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.bulk-common input, .bulk-common select, table.bulk-hire input, table.bulk-hire select { font-size: 13px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; max-width: 160px; }
+table.bulk-hire input[type="date"] { max-width: 140px; }
+.shutoku-rule { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 4px 0 8px; font-size: 13px; }
+.shutoku-rule summary { cursor: pointer; font-weight: 600; }
+.shutoku-rule-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 8px; }
+.rule-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.rule-table td { border-top: 1px solid var(--border); padding: 4px 6px; vertical-align: top; }
+.rule-table td:first-child { width: 52px; }
+.rule-table tr.rule-on td { background: #eef4ff; font-weight: 600; }
+.rule-mark { display: inline-block; font-size: 11px; background: var(--primary); color: #fff; border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
+.shutoku-rule-grid > div { min-width: 0; }
+.rule-table { table-layout: fixed; }
+.rule-table td { white-space: normal; word-break: break-word; }
+.rule-table td:nth-child(2) { width: 45%; }
+table.bulk-hire th, table.bulk-hire td { padding: 6px 6px; }
+table.bulk-hire input[data-k="dept"], table.bulk-hire input[data-k="title"] { max-width: 130px; }
+table.bulk-hire select { max-width: 110px; }
+table.bulk-hire input[type="date"] { max-width: 128px; }
+table.bulk-hire td:nth-child(3) { max-width: 170px; white-space: normal; font-size: 12px; }
