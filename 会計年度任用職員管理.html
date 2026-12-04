@@ -5971,26 +5971,27 @@ function newHireCandidates(staffIds) {
     return !DATA.appointments.some((a) => a.staffId === s.id && a.status !== 'canceled' && (a.end || '9999') >= t);
   });
 }
-/** ① の取込が終わったら：② 任用の登録へ進むボタン */
-function newHireAfterImport(box, touched) {
-  const cands = newHireCandidates(touched);
-  box.innerHTML += cands.length
-    ? `<div class="hire-next"><p><strong>任用が未登録の職員が ${cands.length}人 います。</strong>続けて ②任用の登録 に進んでください（名簿の所属・職名・採用日を引き継ぎます）。</p>
-        <ul class="hire-next-names">${cands.map((s) => `<li>${escapeHtml(s.name)}${s.hireDate ? `<small class="muted">（採用日 ${C.formatDateJa(s.hireDate)}）</small>` : ''}</li>`).join('')}</ul>
-        <button type="button" class="btn-primary" id="btn-newhire-step2">②任用の登録へ（${cands.length}人）</button></div>`
-    : '<p class="hint">取り込んだ職員は、すべて任用が登録済みです（対象年度より前の採用日の人・退職日がある人は除いています）。</p>';
-  const b = box.querySelector('#btn-newhire-step2');
-  if (b) b.onclick = () => { const ids = cands.map((x) => x.id); closeModal(); setTimeout(() => openNewHireAppoint(ids)); };
+/** ① の取込が終わったら：任用が未登録の人がいれば、そのまま ② 任用の登録へ進む（進んだら true） */
+function newHireAfterImport(box, res) {
+  const cands = newHireCandidates(res.touched || []);
+  if (!cands.length) {
+    box.innerHTML += '<p class="hint">取り込んだ職員は、すべて任用が登録済みです（対象年度より前の採用日の人・退職日がある人は除いています）。</p>';
+    return false;
+  }
+  const note = `職員台帳に取り込みました（新規 ${res.add}人・更新 ${res.update}人）。そのうち任用が未登録の ${cands.length}人 の任用を登録します。`;
+  closeModal();
+  setTimeout(() => openNewHireAppoint(cands.map((x) => x.id), note));
+  return true;
 }
 /** ② 取り込んだ職員の任用をまとめて登録 */
-function openNewHireAppoint(staffIds) {
+function openNewHireAppoint(staffIds, note = '') {
   const fyStart = C.fiscalYearStart(currentFy());
   const rows = staffIds.map(staffById).filter(Boolean).map((st) => ({
     id: st.id, name: st.name, kana: st.kana || '', tag: st.number ? `<small class="muted">職員番号 ${escapeHtml(st.number)}</small>` : '<small class="muted">職員番号なし</small>',
     def: C.hireDefaultsFromStaff(st, fyStart),
     make: (v) => ({ staff: st, isNewStaff: false, draft: C.newHireDraft(DATA, st, v, DATA.settings) }),
   }));
-  openHireAppointTable({ title: `新規採用 ②任用の登録（${rows.length}人）`, rows, flow: true,
+  openHireAppointTable({ title: `新規採用 ②任用の登録（${rows.length}人）`, rows, flow: true, note,
     intro: '職員名簿の所属・職名・採用日（〜年度末）を入れてあります。区分・週の勤務時間を入れてください（勤務時間から社会保険・雇用保険を判定し、③資格取得手続に使います）。報酬など、ここにない項目は ③ の画面の「任用を編集」で入れられます。' });
 }
 /** 1人だけ手で入力（① 職員のフォーム → ② 任用のフォーム → ③） */
@@ -6144,7 +6145,7 @@ function openBulkHire(exam) {
  * 新規採用の任用をまとめて登録する表（②）。登録したら ③資格取得手続の状況（複数人）へ進む。
  * rows：[{ id, name, kana, tag, def:{dept,title,kubun,start,end,weeklyHours}, make(v)→{staff,isNewStaff,draft}, after(res) }]
  */
-function openHireAppointTable({ title, rows, intro, flow }) {
+function openHireAppointTable({ title, rows, intro, flow, note }) {
   const S = DATA.settings;
   const kubunOpts = (v) => Object.entries(C.KUBUN_LABEL).map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('');
   const rowHtml = (r) => `<tr data-bulk-row="${r.id}">
@@ -6158,6 +6159,7 @@ function openHireAppointTable({ title, rows, intro, flow }) {
       <td><input type="date" class="bulk-in" data-k="end" value="${r.def.end || ''}"></td></tr>`;
   openModal(title, `
     ${flow ? hireFlowBar(2) : ''}
+    ${note ? `<p class="success-text">${escapeHtml(note)}</p>` : ''}
     <p class="hint">${intro || ''}</p>
     <div class="bulk-common row-actions">
       <strong>全員に同じ値を入れる：</strong>
@@ -6373,6 +6375,12 @@ function loadImportWorkbook(wb, fileName, delimiter) {
   }
 }
 function renderImportPreview() {
+  renderImportPreviewInner();
+  // 新規採用の流れ（①）から開いたときは、取り込んだらそのまま ② へ進む
+  const run = importRoot && inlineFlow ? impEl('btn-import-run') : null;
+  if (run) run.textContent = '取り込んで ②任用の登録へ';
+}
+function renderImportPreviewInner() {
   const box = impEl('import-preview');
   if (!importState) { box.innerHTML = ''; return; }
   const kind = impEl('import-kind').value;
@@ -6867,7 +6875,7 @@ function runImport() {
       bindHireButtons(box);
     }
   }
-  if (inlineFlow && (kind === 'meibo' || kind === 'staff')) newHireAfterImport(box, res.touched || []);
+  if (inlineFlow && (kind === 'meibo' || kind === 'staff') && newHireAfterImport(box, res)) { importState = null; renderAll(); return; }
   impEl('import-file').value = '';
   importState = null;
   renderAll();
@@ -6961,7 +6969,7 @@ function openInlineImport(where) {
     </form>
     <p class="hint" id="import-kind-hint"></p>`;
   openModal(def.title, `
-    ${flow ? `${hireFlowBar(1)}<p class="hint">新しく採用する人を職員台帳に登録します。<strong>人事システムの職員名簿を貼り付ける</strong>か、Excel・テキストで取り込んでください（複数人まとめてできます）。取り込んだあと、任用が未登録の人を ②任用の登録 にまとめて進めます。
+    ${flow ? `${hireFlowBar(1)}<p class="hint">新しく採用する人を職員台帳に登録します。<strong>人事システムの職員名簿を貼り付ける</strong>か、Excel・テキストで取り込んでください（複数人まとめてできます）。取り込むと、任用が未登録の人についてそのまま ②任用の登録 に進みます。
       <button type="button" class="btn-small" id="btn-newhire-manual">1人だけ手で入力する</button></p>` : ''}
     ${def.note ? `<div class="import-source-note">${def.note}</div>` : ''}
     ${staff ? paste + fileForm : fileForm + paste}
