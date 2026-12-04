@@ -2570,21 +2570,34 @@
     return { dept: exam.dept || '', title: exam.title || '', kubun: exam.type === 'full' ? 'full' : 'part_monthly', start: fiscalYearStart(fy), end: fiscalYearEnd(fy) };
   }
   /**
-   * 合格者の任用（下書き）を作る。台帳にいなければ職員も作る（data にはまだ入れない）。
-   * v：{ dept, title, kubun, start, end }
+   * 新規採用の任用（下書き）を作る（公募による採用・1年目）。自動で決まる項目（報酬・保険・年休など）も入れる。
+   * v：{ dept, title, kubun, start, end, weeklyHours }。extra：任用に足す項目（備考・試験IDなど）。data には入れない。
    */
+  function newHireDraft(data, staff, v, settings, extra = {}, isNewStaff = false) {
+    const S = settings || data.settings || DEFAULT_SETTINGS;
+    const kubun = v.kubun || 'part_monthly';
+    const hours = v.weeklyHours !== '' && v.weeklyHours != null && !isNaN(Number(v.weeklyHours)) ? Number(v.weeklyHours)
+      : kubun === 'full' ? Number(S.fullTimeWeeklyHours) || '' : '';
+    const draft = applyKubun({
+      id: uid('ap'), staffId: staff.id, recruitMethod: 'public', yearInService: 1,
+      deptCode: v.deptCode || '', dept: v.dept || '', workplace: v.dept || '', title: v.title || '', start: v.start, end: v.end, weeklyHours: hours,
+      fiscalYear: parseISO(v.start) ? fiscalYearOf(v.start) : '', status: '', renewals: [], createdAt: new Date().toISOString(), ...extra,
+    }, kubun);
+    const tmp = { ...data, staff: isNewStaff ? data.staff.concat([staff]) : data.staff, appointments: data.appointments.concat([draft]) };
+    fillAutoValues(tmp, draft, S);
+    return draft;
+  }
+  /** 採用試験の合格者の任用（下書き）。台帳にいなければ職員も作る（data にはまだ入れない） */
   function hireDraftFromApplicant(data, exam, app, v, settings) {
     const existing = findStaffForApplicant(data, app);
     const staff = existing || { id: uid('st'), name: app.name, kana: app.kana || '', gender: app.gender || '', birth: app.birth || '', phone: app.phone || '', address: app.address || '', note: '', createdAt: new Date().toISOString() };
-    const draft = applyKubun({
-      id: uid('ap'), staffId: staff.id, recruitMethod: 'public', yearInService: 1,
-      dept: v.dept || '', workplace: v.dept || '', title: v.title || '', start: v.start, end: v.end,
-      fiscalYear: parseISO(v.start) ? fiscalYearOf(v.start) : '', status: '', renewals: [],
-      note: `${exam.name || '採用試験'} 合格`, examId: exam.id, createdAt: new Date().toISOString(),
-    }, v.kubun || 'part_monthly');
-    const tmp = { ...data, staff: existing ? data.staff : data.staff.concat([staff]), appointments: data.appointments.concat([draft]) };
-    fillAutoValues(tmp, draft, settings);
+    const draft = newHireDraft(data, staff, v, settings, { note: `${exam.name || '採用試験'} 合格`, examId: exam.id }, !existing);
     return { staff, isNewStaff: !existing, draft };
+  }
+  /** 職員名簿などから取り込んだ職員の任用の既定値（名簿の所属・職名・採用日〜その年度末） */
+  function hireDefaultsFromStaff(staff, fallbackStart) {
+    const start = parseISO(staff.hireDate) ? staff.hireDate : fallbackStart;
+    return { deptCode: staff.rosterDeptCode || '', dept: staff.rosterDept || '', title: staff.rosterTitle || '', kubun: 'part_monthly', start, end: parseISO(start) ? fiscalYearEnd(fiscalYearOf(start)) : '', weeklyHours: '' };
   }
   /** 回答を受け付ける相手（課・職員）。保存済みの相手も残す */
   function yearEndTargets(data, fy, type, settings, saved) {
@@ -3076,7 +3089,7 @@
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,

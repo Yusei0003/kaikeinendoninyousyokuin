@@ -765,6 +765,10 @@ table.bulk-hire input[data-k="dept"], table.bulk-hire input[data-k="title"] { ma
 table.bulk-hire select { max-width: 110px; }
 table.bulk-hire input[type="date"] { max-width: 128px; }
 table.bulk-hire td:nth-child(3) { max-width: 170px; white-space: normal; font-size: 12px; }
+.hire-next { border: 2px solid var(--primary); border-radius: 8px; padding: 10px 14px; margin: 10px 0; background: #f5f8ff; }
+.hire-next p { margin: 0 0 6px; }
+.hire-next-names { margin: 0 0 8px; padding-left: 18px; columns: 2; font-size: 13px; }
+table.bulk-hire input.bulk-hours { max-width: 72px; }
 
 </style>
 </head>
@@ -3808,21 +3812,34 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return { dept: exam.dept || '', title: exam.title || '', kubun: exam.type === 'full' ? 'full' : 'part_monthly', start: fiscalYearStart(fy), end: fiscalYearEnd(fy) };
   }
   /**
-   * 合格者の任用（下書き）を作る。台帳にいなければ職員も作る（data にはまだ入れない）。
-   * v：{ dept, title, kubun, start, end }
+   * 新規採用の任用（下書き）を作る（公募による採用・1年目）。自動で決まる項目（報酬・保険・年休など）も入れる。
+   * v：{ dept, title, kubun, start, end, weeklyHours }。extra：任用に足す項目（備考・試験IDなど）。data には入れない。
    */
+  function newHireDraft(data, staff, v, settings, extra = {}, isNewStaff = false) {
+    const S = settings || data.settings || DEFAULT_SETTINGS;
+    const kubun = v.kubun || 'part_monthly';
+    const hours = v.weeklyHours !== '' && v.weeklyHours != null && !isNaN(Number(v.weeklyHours)) ? Number(v.weeklyHours)
+      : kubun === 'full' ? Number(S.fullTimeWeeklyHours) || '' : '';
+    const draft = applyKubun({
+      id: uid('ap'), staffId: staff.id, recruitMethod: 'public', yearInService: 1,
+      deptCode: v.deptCode || '', dept: v.dept || '', workplace: v.dept || '', title: v.title || '', start: v.start, end: v.end, weeklyHours: hours,
+      fiscalYear: parseISO(v.start) ? fiscalYearOf(v.start) : '', status: '', renewals: [], createdAt: new Date().toISOString(), ...extra,
+    }, kubun);
+    const tmp = { ...data, staff: isNewStaff ? data.staff.concat([staff]) : data.staff, appointments: data.appointments.concat([draft]) };
+    fillAutoValues(tmp, draft, S);
+    return draft;
+  }
+  /** 採用試験の合格者の任用（下書き）。台帳にいなければ職員も作る（data にはまだ入れない） */
   function hireDraftFromApplicant(data, exam, app, v, settings) {
     const existing = findStaffForApplicant(data, app);
     const staff = existing || { id: uid('st'), name: app.name, kana: app.kana || '', gender: app.gender || '', birth: app.birth || '', phone: app.phone || '', address: app.address || '', note: '', createdAt: new Date().toISOString() };
-    const draft = applyKubun({
-      id: uid('ap'), staffId: staff.id, recruitMethod: 'public', yearInService: 1,
-      dept: v.dept || '', workplace: v.dept || '', title: v.title || '', start: v.start, end: v.end,
-      fiscalYear: parseISO(v.start) ? fiscalYearOf(v.start) : '', status: '', renewals: [],
-      note: `${exam.name || '採用試験'} 合格`, examId: exam.id, createdAt: new Date().toISOString(),
-    }, v.kubun || 'part_monthly');
-    const tmp = { ...data, staff: existing ? data.staff : data.staff.concat([staff]), appointments: data.appointments.concat([draft]) };
-    fillAutoValues(tmp, draft, settings);
+    const draft = newHireDraft(data, staff, v, settings, { note: `${exam.name || '採用試験'} 合格`, examId: exam.id }, !existing);
     return { staff, isNewStaff: !existing, draft };
+  }
+  /** 職員名簿などから取り込んだ職員の任用の既定値（名簿の所属・職名・採用日〜その年度末） */
+  function hireDefaultsFromStaff(staff, fallbackStart) {
+    const start = parseISO(staff.hireDate) ? staff.hireDate : fallbackStart;
+    return { deptCode: staff.rosterDeptCode || '', dept: staff.rosterDept || '', title: staff.rosterTitle || '', kubun: 'part_monthly', start, end: parseISO(start) ? fiscalYearEnd(fiscalYearOf(start)) : '', weeklyHours: '' };
   }
   /** 回答を受け付ける相手（課・職員）。保存済みの相手も残す */
   function yearEndTargets(data, fy, type, settings, saved) {
@@ -4314,7 +4331,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,
@@ -4449,8 +4466,10 @@ function tableHtml(headers, rowsHtml, emptyText) {
 /* ------------------------------------------------------------
  * モーダル・汎用フォーム
  * ------------------------------------------------------------ */
+let inlineFlow = false; // 新規採用の流れ（①職員の登録）から開いた取込画面か
 function openModal(title, bodyHtml, { wide } = {}) {
   importRoot = null;
+  inlineFlow = false;
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = bodyHtml;
   document.querySelector('#modal .modal-box').classList.toggle('wide', !!wide);
@@ -5940,8 +5959,42 @@ const HIRE_FLOW = ['職員の登録', '任用の登録', '資格取得手続の�
 function hireFlowBar(step) {
   return `<ol class="hire-flow">${HIRE_FLOW.map((l, i) => `<li class="${i + 1 < step ? 'done' : i + 1 === step ? 'now' : ''}"><span class="hire-flow-no">${i + 1 < step ? '✓' : i + 1}</span>${l}</li>`).join('')}</ol>`;
 }
-/** ① 職員の登録から始める */
-function startNewHire() {
+/** ① 職員の登録から始める（職員名簿の貼り付け・Excel取込。1人だけなら手入力も可） */
+function startNewHire() { openInlineImport('newhire'); }
+/** 取り込んだ職員のうち、任用が未登録の人（名簿の採用日を含む任用がない・採用日がなければ今後の任用がない） */
+function newHireCandidates(staffIds) {
+  const t = todayISO();
+  const fyStart = C.fiscalYearStart(currentFy());
+  return [...new Set(staffIds)].map(staffById).filter(Boolean).filter((s) => {
+    if (s.retireDate) return false;
+    if (s.hireDate) return s.hireDate >= fyStart && !C.hasAppointmentOn(DATA, s.id, s.hireDate);
+    return !DATA.appointments.some((a) => a.staffId === s.id && a.status !== 'canceled' && (a.end || '9999') >= t);
+  });
+}
+/** ① の取込が終わったら：② 任用の登録へ進むボタン */
+function newHireAfterImport(box, touched) {
+  const cands = newHireCandidates(touched);
+  box.innerHTML += cands.length
+    ? `<div class="hire-next"><p><strong>任用が未登録の職員が ${cands.length}人 います。</strong>続けて ②任用の登録 に進んでください（名簿の所属・職名・採用日を引き継ぎます）。</p>
+        <ul class="hire-next-names">${cands.map((s) => `<li>${escapeHtml(s.name)}${s.hireDate ? `<small class="muted">（採用日 ${C.formatDateJa(s.hireDate)}）</small>` : ''}</li>`).join('')}</ul>
+        <button type="button" class="btn-primary" id="btn-newhire-step2">②任用の登録へ（${cands.length}人）</button></div>`
+    : '<p class="hint">取り込んだ職員は、すべて任用が登録済みです（対象年度より前の採用日の人・退職日がある人は除いています）。</p>';
+  const b = box.querySelector('#btn-newhire-step2');
+  if (b) b.onclick = () => { const ids = cands.map((x) => x.id); closeModal(); setTimeout(() => openNewHireAppoint(ids)); };
+}
+/** ② 取り込んだ職員の任用をまとめて登録 */
+function openNewHireAppoint(staffIds) {
+  const fyStart = C.fiscalYearStart(currentFy());
+  const rows = staffIds.map(staffById).filter(Boolean).map((st) => ({
+    id: st.id, name: st.name, kana: st.kana || '', tag: st.number ? `<small class="muted">職員番号 ${escapeHtml(st.number)}</small>` : '<small class="muted">職員番号なし</small>',
+    def: C.hireDefaultsFromStaff(st, fyStart),
+    make: (v) => ({ staff: st, isNewStaff: false, draft: C.newHireDraft(DATA, st, v, DATA.settings) }),
+  }));
+  openHireAppointTable({ title: `新規採用 ②任用の登録（${rows.length}人）`, rows, flow: true,
+    intro: '職員名簿の所属・職名・採用日（〜年度末）を入れてあります。区分・週の勤務時間を入れてください（勤務時間から社会保険・雇用保険を判定し、③資格取得手続に使います）。報酬など、ここにない項目は ③ の画面の「任用を編集」で入れられます。' });
+}
+/** 1人だけ手で入力（① 職員のフォーム → ② 任用のフォーム → ③） */
+function startNewHireManual() {
   openStaffForm(null, (st) => setTimeout(() => hireStep2(st)), {}, {
     title: '新規採用 ①職員の登録',
     before: `${hireFlowBar(1)}<p class="hint">新しく採用する人を職員台帳に登録します。職員番号は人事システムで付いたら入れてください（あとで職員名簿を取り込むと照合されます）。<strong>すでに台帳にいる人（以前勤めていた人など）</strong>は、ここではなく「任用を登録」から職員を選んでください。</p>`,
@@ -5959,7 +6012,7 @@ function hireStep2(st, extra = {}) {
 }
 const NEED_BADGE = { yes: '<span class="badge warn">必要</span>', check: '<span class="badge error">要確認</span>', no: '<span class="badge">対象外</span>' };
 /** ③ 資格取得手続の状況（なぜ必要か・対象外かの説明とチェック） */
-function openShutokuCheck(apptId, { flow } = {}) {
+function openShutokuCheck(apptId, { flow, back } = {}) {
   const a = DATA.appointments.find((x) => x.id === apptId);
   if (!a) return;
   const render = () => {
@@ -5993,7 +6046,7 @@ function openShutokuCheck(apptId, { flow } = {}) {
       <div class="row-actions end modal-actions">
         <button type="button" class="btn-secondary" id="btn-shutoku-edit">任用を確認・修正</button>
         ${flow ? '<button type="button" class="btn-secondary" id="btn-shutoku-another">続けて次の新規採用者を登録</button>' : ''}
-        <button type="button" class="btn-primary" id="btn-shutoku-close">閉じる</button>
+        <button type="button" class="btn-primary" id="btn-shutoku-close">${back ? '一覧に戻る' : '閉じる'}</button>
       </div>`;
     document.querySelectorAll('#modal-body [data-shutoku]').forEach((c) => (c.onchange = () => {
       C.setShutoku(DATA, a, c.dataset.shutoku, c.checked, todayISO());
@@ -6001,8 +6054,8 @@ function openShutokuCheck(apptId, { flow } = {}) {
       renderAll();
       render();
     }));
-    document.getElementById('btn-shutoku-close').onclick = closeModal;
-    document.getElementById('btn-shutoku-edit').onclick = () => { closeModal(); setTimeout(() => openAppointForm(a)); };
+    document.getElementById('btn-shutoku-close').onclick = () => { closeModal(); if (back) back(); };
+    document.getElementById('btn-shutoku-edit').onclick = () => { closeModal(); setTimeout(() => openAppointForm(a, back ? { onSaved: back } : {})); };
     const another = document.getElementById('btn-shutoku-another');
     if (another) another.onclick = () => { closeModal(); setTimeout(startNewHire); };
   };
@@ -6074,79 +6127,127 @@ function openBulkHire(exam) {
   const passers = DATA.applicants.filter((a) => a.examId === exam.id && a.result === 'pass' && !a.appointmentId);
   if (!passers.length) { alert('任用が未登録の合格者はいません。'); return; }
   const def = C.hireDefaults(exam);
-  const kubunOpts = (v) => Object.entries(C.KUBUN_LABEL).map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('');
-  const rowHtml = (p) => {
+  const rows = passers.map((p) => {
     const hit = C.findStaffForApplicant(DATA, p);
-    return `<tr data-bulk-row="${p.id}">
+    return {
+      id: p.id, name: p.name, kana: p.kana || '',
+      tag: hit ? `<span class="badge">台帳にいる人</span><br><small>${escapeHtml(hit.name)}${hit.number ? `（${escapeHtml(hit.number)}）` : ''}と同一人物として登録</small>` : '<span class="badge ok">台帳に新規に追加</span>',
+      def: { ...def, weeklyHours: '' },
+      make: (v) => C.hireDraftFromApplicant(DATA, exam, p, v, DATA.settings),
+      after: (res) => { p.staffId = res.staff.id; p.appointmentId = res.draft.id; },
+    };
+  });
+  openHireAppointTable({ title: `合格者の任用をまとめて登録：${exam.name}`, rows,
+    intro: `任用が未登録の合格者（${rows.length}人）を、職員台帳への登録とあわせて一度に任用登録します（公募による採用・1年目）。所属・業務・区分・任用期間は試験の内容から入れてあります。週の勤務時間を入れると、③資格取得手続の判定に使えます。` });
+}
+/**
+ * 新規採用の任用をまとめて登録する表（②）。登録したら ③資格取得手続の状況（複数人）へ進む。
+ * rows：[{ id, name, kana, tag, def:{dept,title,kubun,start,end,weeklyHours}, make(v)→{staff,isNewStaff,draft}, after(res) }]
+ */
+function openHireAppointTable({ title, rows, intro, flow }) {
+  const S = DATA.settings;
+  const kubunOpts = (v) => Object.entries(C.KUBUN_LABEL).map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('');
+  const rowHtml = (r) => `<tr data-bulk-row="${r.id}">
       <td><input type="checkbox" class="bulk-pick" checked></td>
-      <td><strong>${escapeHtml(p.name)}</strong><br><small class="muted">${escapeHtml(p.kana || '')}</small></td>
-      <td>${hit ? `<span class="badge">台帳にいる人</span><br><small>${escapeHtml(hit.name)}${hit.number ? `（${escapeHtml(hit.number)}）` : ''}と同一人物として登録</small>` : '<span class="badge ok">新規に追加</span>'}</td>
-      <td><input class="bulk-in" data-k="dept" value="${escapeHtml(def.dept)}" placeholder="所属"></td>
-      <td><input class="bulk-in" data-k="title" value="${escapeHtml(def.title)}" placeholder="職名・業務"></td>
-      <td><select class="bulk-in" data-k="kubun">${kubunOpts(def.kubun)}</select></td>
-      <td><input type="date" class="bulk-in" data-k="start" value="${def.start}"></td>
-      <td><input type="date" class="bulk-in" data-k="end" value="${def.end}"></td></tr>`;
-  };
-  openModal(`合格者の任用をまとめて登録：${exam.name}`, `
-    <p class="hint">任用が未登録の合格者（${passers.length}人）を、職員台帳への登録とあわせて一度に任用登録します（公募による採用・1年目）。所属・業務・区分・任用期間は試験の内容から入れてあるので、人ごとに違うところだけ直してください。勤務時間・報酬など、ここにない項目は登録後に一覧の「編集」で入れます。</p>
+      <td><strong>${escapeHtml(r.name)}</strong>${r.kana ? `<br><small class="muted">${escapeHtml(r.kana)}</small>` : ''}<br>${r.tag || ''}</td>
+      <td><input class="bulk-in" data-k="dept" value="${escapeHtml(r.def.dept || '')}" placeholder="所属"></td>
+      <td><input class="bulk-in" data-k="title" value="${escapeHtml(r.def.title || '')}" placeholder="職名・業務"></td>
+      <td><select class="bulk-in" data-k="kubun">${kubunOpts(r.def.kubun)}</select></td>
+      <td><input type="number" step="0.25" class="bulk-in bulk-hours" data-k="weeklyHours" value="${r.def.kubun === 'full' ? S.fullTimeWeeklyHours : escapeHtml(r.def.weeklyHours || '')}" placeholder="時間"></td>
+      <td><input type="date" class="bulk-in" data-k="start" value="${r.def.start || ''}"></td>
+      <td><input type="date" class="bulk-in" data-k="end" value="${r.def.end || ''}"></td></tr>`;
+  openModal(title, `
+    ${flow ? hireFlowBar(2) : ''}
+    <p class="hint">${intro || ''}</p>
     <div class="bulk-common row-actions">
       <strong>全員に同じ値を入れる：</strong>
       <input class="bulk-all" data-k="dept" placeholder="所属"><input class="bulk-all" data-k="title" placeholder="職名・業務">
       <select class="bulk-all" data-k="kubun"><option value="">区分</option>${kubunOpts('')}</select>
+      <input type="number" step="0.25" class="bulk-all" data-k="weeklyHours" placeholder="週時間">
       <input type="date" class="bulk-all" data-k="start" title="開始日"><input type="date" class="bulk-all" data-k="end" title="終了日">
       <button type="button" class="btn-small" id="btn-bulk-all">入れる</button>
     </div>
-    <div class="table-wrap"><table class="bulk-hire"><thead><tr><th>登録</th><th>氏名</th><th>職員台帳</th><th>所属</th><th>職名・業務</th><th>区分</th><th>開始日</th><th>終了日</th></tr></thead>
-      <tbody>${passers.map(rowHtml).join('')}</tbody></table></div>
-    <div id="bulk-result"></div>
-    <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-bulk-run">チェックした合格者を登録</button></div>`, { wide: true });
+    <div class="table-wrap"><table class="bulk-hire"><thead><tr><th>登録</th><th>氏名</th><th>所属</th><th>職名・業務</th><th>区分</th><th>週の時間</th><th>開始日</th><th>終了日</th></tr></thead>
+      <tbody>${rows.map(rowHtml).join('')}</tbody></table></div>
+    <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-bulk-run">${flow ? 'チェックした人を登録して ③資格取得手続へ' : 'チェックした人を登録'}</button></div>`, { wide: true });
+  // 区分をフルにしたら週の時間をフルの時間に
+  document.querySelectorAll('[data-bulk-row] select[data-k="kubun"]').forEach((sel) => (sel.onchange = () => {
+    const h = sel.closest('tr').querySelector('[data-k="weeklyHours"]');
+    if (sel.value === 'full') h.value = S.fullTimeWeeklyHours;
+  }));
   document.getElementById('btn-bulk-all').onclick = () => {
     document.querySelectorAll('.bulk-all').forEach((inp) => {
       if (!inp.value) return;
-      document.querySelectorAll(`[data-bulk-row] .bulk-in[data-k="${inp.dataset.k}"]`).forEach((x) => { x.value = inp.value; });
+      document.querySelectorAll(`[data-bulk-row] .bulk-in[data-k="${inp.dataset.k}"]`).forEach((x) => { x.value = inp.value; if (x.tagName === 'SELECT') x.onchange && x.onchange(); });
     });
   };
   document.getElementById('btn-bulk-run').onclick = () => {
-    const rows = [...document.querySelectorAll('[data-bulk-row]')].filter((tr) => tr.querySelector('.bulk-pick').checked);
-    if (!rows.length) { alert('登録する合格者にチェックを入れてください。'); return; }
-    const bad = rows.find((tr) => { const g = (k) => tr.querySelector(`[data-k="${k}"]`).value; return !g('start') || !g('end') || g('end') < g('start') || !g('title'); });
-    if (bad) { alert('職名・業務、開始日・終了日（開始日以降）を入れてください。'); return; }
-    if (!confirm(`${rows.length}人の任用を登録します。よろしいですか？`)) return;
-    const created = [];
-    for (const tr of rows) {
-      const p = passers.find((x) => x.id === tr.dataset.bulkRow);
+    const trs = [...document.querySelectorAll('[data-bulk-row]')].filter((tr) => tr.querySelector('.bulk-pick').checked);
+    if (!trs.length) { alert('登録する人にチェックを入れてください。'); return; }
+    const bad = trs.find((tr) => { const g = (k) => tr.querySelector(`[data-k="${k}"]`).value; return !g('start') || !g('end') || g('end') < g('start') || !g('title') || !g('dept'); });
+    if (bad) { alert('所属・職名・業務、開始日・終了日（開始日以降）を入れてください。'); return; }
+    if (!confirm(`${trs.length}人の任用を登録します。よろしいですか？`)) return;
+    const ids = [];
+    for (const tr of trs) {
+      const r = rows.find((x) => x.id === tr.dataset.bulkRow);
       const v = Object.fromEntries([...tr.querySelectorAll('.bulk-in')].map((x) => [x.dataset.k, x.value]));
-      const res = C.hireDraftFromApplicant(DATA, exam, p, v, DATA.settings);
+      if (r.def.deptCode && v.dept === r.def.dept) v.deptCode = r.def.deptCode;
+      const res = r.make(v);
       if (res.isNewStaff) DATA.staff.push(res.staff);
       DATA.appointments.push(res.draft);
-      p.staffId = res.staff.id;
-      p.appointmentId = res.draft.id;
-      created.push(res);
+      if (r.after) r.after(res);
+      ids.push(res.draft.id);
     }
     saveData();
     initFiscalYearPicker();
     renderAll();
-    const box = document.getElementById('bulk-result');
-    document.querySelector('.bulk-common').remove();
-    document.querySelector('table.bulk-hire').closest('.table-wrap').remove();
-    document.getElementById('btn-bulk-run').remove();
-    const resultHtml = () => tableHtml(['氏名', '任用', '確認', '資格取得手続'], created.map(({ draft, isNewStaff }) => {
-      const a = DATA.appointments.find((x) => x.id === draft.id) || draft;
-      const st = C.shutokuStatus(DATA, a, DATA.settings);
-      return `<tr><td>${nameLink(a.staffId)}${isNewStaff ? ' <small class="muted">（台帳に追加）</small>' : ''}</td><td>${escapeHtml(a.dept)}・${escapeHtml(a.title)}<br><small class="muted">${C.KUBUN_LABEL[C.kubunOf(a)]}・${C.formatDateJa(a.start)}〜${C.formatDateJa(a.end)}</small></td>
-        <td>${reappointCheckHtml(a).replace('data-reappoint-edit', 'data-bulk-edit')}</td>
-        <td>${!C.isNewHire(DATA, a) ? '<span class="badge">継続のため不要</span>' : `${st.done ? '<span class="badge ok">済</span>' : `<span class="badge warn">残り${st.left}件</span>`} <button class="btn-small" data-bulk-shutoku="${a.id}">資格取得手続</button>`}</td></tr>`;
-    }));
-    box.innerHTML = `<p class="success-text">${created.length}人を登録しました（新規に台帳へ追加 ${created.filter((x) => x.isNewStaff).length}人）。</p>
-      <p class="hint">続けて、人ごとに <strong>①勤務時間・報酬などの確認（「編集」）</strong> → <strong>②資格取得手続の状況</strong> の順に進めてください。勤務時間を入れると、社会保険・雇用保険の判定（資格取得が必要か）が正しくなります。</p>
-      <div id="bulk-result-table">${resultHtml()}</div>`;
-    const bind = () => {
-      box.querySelectorAll('[data-bulk-edit]').forEach((b) => (b.onclick = () => { closeModal(); setTimeout(() => openAppointForm(DATA.appointments.find((x) => x.id === b.dataset.bulkEdit))); }));
-      box.querySelectorAll('[data-bulk-shutoku]').forEach((b) => (b.onclick = () => { closeModal(); setTimeout(() => openShutokuCheck(b.dataset.bulkShutoku)); }));
-    };
-    bind();
-    showToast(`${created.length}人の任用を登録しました。`);
+    showToast(`${ids.length}人の任用を登録しました。`);
+    closeModal();
+    setTimeout(() => openShutokuMulti(ids, { flow: true }));
   };
+}
+/** ③ 資格取得手続の状況（複数人）。人ごとの説明・任用の編集から、この一覧に戻る */
+function openShutokuMulti(apptIds, { flow } = {}) {
+  const list = apptIds.map((id) => DATA.appointments.find((a) => a.id === id)).filter(Boolean);
+  if (!list.length) return;
+  const again = () => setTimeout(() => openShutokuMulti(apptIds, { flow }));
+  const render = () => {
+    const rows = list.map((a) => ({ a, st: C.shutokuStatus(DATA, a, DATA.settings), newHire: C.isNewHire(DATA, a), issues: C.validateAppointment(a, DATA, DATA.settings).filter((i) => i.level === 'error' || i.level === 'warn') }));
+    const left = rows.filter((x) => x.newHire && !x.st.done).length;
+    document.getElementById('modal-body').innerHTML = `
+      ${flow ? hireFlowBar(3) : ''}
+      <p class="hint">登録した ${rows.length}人 の資格取得手続（共済組合（短期）・厚生年金・雇用保険）です。勤務時間などから必要か・対象外かを判定しています（市マニュアル第Ⅶ章1・2）。<strong>「説明」</strong>で、なぜ必要か・どの条件に当てはまったかを確認できます。手続きが済んだらチェックしてください。</p>
+      <div class="table-wrap"><table><thead><tr><th>氏名</th><th>採用日</th><th>区分・週の時間</th>${C.SHUTOKU_ITEMS.map((x) => `<th class="center">${x === '共済(短期)' ? '共済組合（短期）' : x}</th>`).join('')}<th>任用の内容</th><th></th></tr></thead><tbody>
+      ${rows.map(({ a, st, newHire, issues }) => `<tr class="${!newHire || st.done ? 'row-muted' : ''}">
+        <td>${nameLink(a.staffId)}<br><small class="muted">${escapeHtml(a.dept || '')}・${escapeHtml(a.title || '')}</small></td>
+        <td>${C.formatDateJa(a.start)}</td>
+        <td>${C.KUBUN_LABEL[C.kubunOf(a)]}<br><small class="${a.weeklyHours === '' || a.weeklyHours == null ? 'warn-text' : 'muted'}">${a.weeklyHours === '' || a.weeklyHours == null ? '週の時間 未入力' : `週${a.weeklyHours}時間`}</small></td>
+        ${!newHire ? `<td colspan="${C.SHUTOKU_ITEMS.length}" class="center"><small class="muted">前の任用から継続のため不要</small></td>` : st.items.map((it) => `<td class="center">${it.na ? '<small class="muted">対象外</small>' : `<label class="shutoku-cell${it.need === 'check' ? ' check' : ''}" title="${escapeHtml(it.reason || '')}"><input type="checkbox" data-multi-appt="${a.id}" data-multi-item="${escapeHtml(it.name)}"${it.doneAt ? ' checked' : ''}>${it.need === 'check' ? '<small>要確認</small>' : ''}</label>`}</td>`).join('')}
+        <td>${issues.length ? `<span class="badge warn" title="${escapeHtml(issues.map((i) => i.msg).join('\n'))}">要確認 ${issues.length}</span> ` : '<span class="badge ok">OK</span> '}<button class="btn-small" data-multi-edit="${a.id}">任用を編集</button></td>
+        <td><button class="btn-small" data-multi-explain="${a.id}">説明</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="shutoku-foot">${left ? `<span class="badge warn">手続きが残っている ${left}人</span>` : '<span class="badge ok">資格取得の手続きはすべて済みです</span>'}
+        <small class="muted">あとからでも「状況・手続き」タブの「新規採用者の資格取得手続き」で確認・チェックできます。「任用の内容」が要確認の人は、報酬（基礎額）などを「任用を編集」で入れてください。</small></div>
+      <div class="row-actions end modal-actions">${flow ? '<button type="button" class="btn-secondary" id="btn-multi-another">続けて別の新規採用者を登録</button>' : ''}<button type="button" class="btn-primary" id="btn-multi-close">閉じる</button></div>`;
+    const body = document.getElementById('modal-body');
+    body.querySelectorAll('[data-multi-appt]').forEach((c) => (c.onchange = () => {
+      const a = list.find((x) => x.id === c.dataset.multiAppt);
+      C.setShutoku(DATA, a, c.dataset.multiItem, c.checked, todayISO());
+      saveData();
+      renderAll();
+      render();
+    }));
+    body.querySelectorAll('[data-multi-edit]').forEach((b) => (b.onclick = () => {
+      closeModal();
+      setTimeout(() => openAppointForm(list.find((x) => x.id === b.dataset.multiEdit), { onSaved: again }));
+    }));
+    body.querySelectorAll('[data-multi-explain]').forEach((b) => (b.onclick = () => { closeModal(); setTimeout(() => openShutokuCheck(b.dataset.multiExplain, { back: again })); }));
+    document.getElementById('btn-multi-close').onclick = closeModal;
+    const another = document.getElementById('btn-multi-another');
+    if (another) another.onclick = () => { closeModal(); setTimeout(startNewHire); };
+  };
+  openModal(flow ? `新規採用 ③資格取得手続の状況（${list.length}人）` : `資格取得手続の状況（${list.length}人）`, '', { wide: true });
+  render();
 }
 function hireApplicant(exam, app) {
   // 同一人物が台帳にいれば紐づけ、いなければ新規登録
@@ -6693,8 +6794,10 @@ function planImport(kind, records, createStaff, apply = false) {
       const s = C.findStaff(target, r.number, r.name);
       const vals = {};
       for (const k of ['number', 'name', 'kana', 'gender', 'birth', 'phone', 'address', 'note']) if (r[k]) vals[k] = r[k];
-      if (s) { Object.assign(s, vals); out.update += 1; }
-      else { target.staff.push({ id: C.uid('st'), createdAt: new Date().toISOString(), ...vals }); out.add += 1; }
+      let st = s;
+      if (st) { Object.assign(st, vals); out.update += 1; }
+      else { st = { id: C.uid('st'), createdAt: new Date().toISOString(), ...vals }; target.staff.push(st); out.add += 1; }
+      (out.touched = out.touched || []).push(st.id);
     } else if (kind === 'appointments') {
       const s = ensureStaff(r);
       if (!s) { out.skip.push({ row: r._row, reason: `職員「${r.name}」が台帳にありません` }); continue; }
@@ -6764,6 +6867,7 @@ function runImport() {
       bindHireButtons(box);
     }
   }
+  if (inlineFlow && (kind === 'meibo' || kind === 'staff')) newHireAfterImport(box, res.touched || []);
   impEl('import-file').value = '';
   importState = null;
   renderAll();
@@ -6811,6 +6915,14 @@ const INLINE_IMPORTS = {
       ['appointments', '任用（汎用のExcel）', '職員番号・氏名・所属・職名・区分・任期・報酬などの列があるExcel。'],
     ],
   },
+  newhire: {
+    title: '新規採用 ①職員の登録',
+    pasteWhere: 'staff',
+    kinds: [
+      ['meibo', '職員名簿（人事システムの出力）', '人事システムの職員名簿を貼り付けるか、Excel・テキストで取り込みます。区分名が「会計年度任用職員」の行だけを職員台帳に登録し、名簿の所属・職名・採用日を ②任用の登録 に引き継ぎます。何人でもまとめて取り込めます。'],
+      ['staff', '職員台帳（汎用のExcel）', '職員番号・氏名・ふりがな・性別・生年月日などの列があるExcel。'],
+    ],
+  },
   hyoka: {
     title: '人事評価の一覧を取り込む',
     paste: false,
@@ -6835,8 +6947,9 @@ function pasteBoxHtml(where) {
 }
 function openInlineImport(where) {
   const def = INLINE_IMPORTS[where];
-  const staff = where === 'staff';
-  const paste = def.paste !== false ? pasteBoxHtml(where) : '';
+  const staff = where === 'staff' || def.pasteWhere === 'staff';
+  const paste = def.paste !== false ? pasteBoxHtml(def.pasteWhere || where) : '';
+  const flow = where === 'newhire';
   const fileForm = `
     <form class="grid-form" onsubmit="return false">
       <label>取り込む内容
@@ -6848,6 +6961,8 @@ function openInlineImport(where) {
     </form>
     <p class="hint" id="import-kind-hint"></p>`;
   openModal(def.title, `
+    ${flow ? `${hireFlowBar(1)}<p class="hint">新しく採用する人を職員台帳に登録します。<strong>人事システムの職員名簿を貼り付ける</strong>か、Excel・テキストで取り込んでください（複数人まとめてできます）。取り込んだあと、任用が未登録の人を ②任用の登録 にまとめて進めます。
+      <button type="button" class="btn-small" id="btn-newhire-manual">1人だけ手で入力する</button></p>` : ''}
     ${def.note ? `<div class="import-source-note">${def.note}</div>` : ''}
     ${staff ? paste + fileForm : fileForm + paste}
     <div class="row-actions">
@@ -6857,6 +6972,8 @@ function openInlineImport(where) {
     <div id="import-preview"></div>`, { wide: true });
   importRoot = document.getElementById('modal-body');
   importState = null;
+  inlineFlow = flow;
+  if (flow) document.getElementById('btn-newhire-manual').onclick = () => { closeModal(); setTimeout(startNewHireManual); };
   const showHint = () => {
     const k = impEl('import-kind').value;
     impEl('import-kind-hint').textContent = (def.kinds.find((x) => x[0] === k) || [])[2] || '';

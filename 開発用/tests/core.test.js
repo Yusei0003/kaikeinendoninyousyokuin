@@ -1206,3 +1206,18 @@ test('採用試験の合格者から任用の下書きを作る（台帳にい�
   assert.deepStrictEqual([fresh.draft.type, fresh.draft.recruitMethod, fresh.draft.yearInService, fresh.draft.fiscalYear, fresh.draft.examId], ['full', 'public', 1, 2027, 'ex1']);
   assert.strictEqual(fresh.draft.socialIns, '共済(短期)'); // 自動の判定が入る
 });
+
+test('名簿から取り込んだ職員の新規採用の任用（区分・週の時間から保険を判定）', () => {
+  const d = baseData();
+  const st = { id: 's9', name: '新採 一子', hireDate: '2026-12-01', rosterDept: '会計課', rosterDeptCode: '110', rosterTitle: '事務補助員' };
+  d.staff.push(st);
+  const def = C.hireDefaultsFromStaff(st, '2026-04-01');
+  assert.deepStrictEqual(def, { deptCode: '110', dept: '会計課', title: '事務補助員', kubun: 'part_monthly', start: '2026-12-01', end: '2027-03-31', weeklyHours: '' });
+  const full = C.newHireDraft(d, st, { ...def, kubun: 'full' }, d.settings);
+  assert.deepStrictEqual([full.type, full.weeklyHours, full.recruitMethod, full.yearInService, full.deptCode, full.socialIns, full.empIns], ['full', 38.75, 'public', 1, '110', '共済(短期)', '雇用保険']);
+  const short = C.newHireDraft(d, st, { ...def, weeklyHours: '15' }, d.settings);
+  assert.deepStrictEqual([short.weeklyHours, short.socialIns, short.empIns], [15, '無', '無']);
+  assert.strictEqual(d.appointments.length, 0); // data にはまだ入れない
+  // 採用日がない職員は既定の開始日（その年度末まで）
+  assert.deepStrictEqual(C.hireDefaultsFromStaff({ id: 'x' }, '2026-04-01').end, '2027-03-31');
+});
