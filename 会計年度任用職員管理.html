@@ -940,7 +940,7 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
             <option value="third">3年目（公募の対象）</option>
           </select>
           <button class="btn-primary" id="btn-intent-import">人事評価の一覧を取り込む</button>
-          <button class="btn-secondary" id="btn-intent-shokai">未回答者の照会一覧（ZIP）</button>
+          <button class="btn-secondary" id="btn-intent-shokai">未回答者の照会一覧</button>
           <button class="btn-secondary" id="btn-intent-export">Excelに書き出す</button>
         </div>
       </div>
@@ -7790,6 +7790,37 @@ function yearsCheckHtml(ev, year) {
   if (c.adopted === 'file') return `<br><small class="years-note file" title="人事評価の一覧の取込で、ファイルの年数に合わせました">評価一覧に合わせた<br>（元 ${c.system}年目）</small>`;
   return `<br><small class="years-note" title="人事評価の一覧では${c.file}年目でしたが、システムの年目（${c.system}年目）に合わせました">システムに合わせた<br>（評価一覧 ${c.file}年目）</small>`;
 }
+/** 照会一覧を、選んだフォルダの中に「再度の任用の希望_照会_…」フォルダを作って保存する（ZIPを使わない） */
+async function saveShokaiToFolder(res) {
+  let root;
+  try {
+    root = await window.showDirectoryPicker({ id: 'kaikei-shokai', mode: 'readwrite' });
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    alert(`フォルダを選べませんでした：${e.message}\n「ZIPでダウンロード」を使ってください。`);
+    return;
+  }
+  try {
+    if (!(await folderPermission(root))) throw new Error('フォルダへの書き込みが許可されませんでした');
+    const folderName = res.zipName.replace(/\.zip$/i, '');
+    const base = await root.getDirectoryHandle(folderName, { create: true });
+    for (const f of res.files) {
+      const parts = f.path.split('/');
+      let dir = base;
+      for (const sub of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(sub, { create: true });
+      const fh = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+      const w = await fh.createWritable();
+      await w.write(new Blob([f.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      await w.close();
+    }
+    const box = document.getElementById('shokai-saved');
+    const rootLabel = root.name ? `「${root.name}」フォルダ` : '選んだフォルダ';
+    if (box) box.innerHTML = `<p class="success-text">${escapeHtml(rootLabel)}の中の「${escapeHtml(folderName)}」に保存しました（全体 1ファイル・各課 ${res.depts.length}ファイル）。</p>`;
+    showToast(`照会一覧を保存しました：${rootLabel}の「${folderName}」`);
+  } catch (e) {
+    alert(`保存できませんでした：${e.message}\n「ZIPでダウンロード」を使ってください。`);
+  }
+}
 /** 本人の希望が未回答の職員の照会一覧（全体＋各課）をまとめたZIP */
 function openShokaiZip() {
   const fy = currentFy();
@@ -7814,18 +7845,29 @@ function openShokaiZip() {
     btn.onclick = () => {
       const zip = C.zipFiles(res.files.map((f) => ({ name: f.path, data: f.bytes })));
       downloadBlob(res.zipName, new Blob([zip], { type: 'application/zip' }));
-      showToast(`照会一覧のZIPを作成しました（全体1・各課${res.depts.length}ファイル）。`);
+      showToast(`照会一覧のZIPを作成しました（全体1・各課${res.depts.length}ファイル）。ZIPは「すべて展開」してから開いてください。`);
     };
+    const fbtn = document.getElementById('btn-shokai-folder');
+    if (fbtn) {
+      fbtn.disabled = !res.rows.length;
+      fbtn.onclick = () => saveShokaiToFolder(res);
+    }
   };
-  openModal('本人の希望が未回答の職員の照会一覧（ZIP）', `
+  openModal('本人の希望が未回答の職員の照会一覧', `
     <p class="hint">「年目・任用意向」の対象（フルタイム・パート（月額））のうち、<strong>本人の希望（再度の任用）が未回答</strong>の職員について、所属の補佐あての照会に使う一覧を作ります。
       様式は総務課の「会計年度一覧」と同じ列です。<strong>「再任用の希望の有無」の欄は黄色の空欄</strong>（有・無から選べます）になっているので、所属で記入してもらってください。
-      ZIPには<strong>全体の一覧（所属別人数のシート付き）</strong>と、<strong>各課の一覧（「各課」フォルダ）</strong>が入ります。中身はすべてExcelです。</p>
+      作るのは<strong>全体の一覧（所属別人数のシート付き）</strong>と、<strong>各課の一覧（「各課」フォルダ）</strong>で、すべてExcelです。</p>
+    <div class="import-source-note"><strong>「フォルダに保存」がおすすめです。</strong>選んだフォルダの中に「${escapeHtml('再度の任用の希望_照会_…')}」フォルダを作って、Excelをそのまま保存します。
+      ZIPでダウンロードした場合は、<strong>ZIPを右クリック →「すべて展開」してから</strong>開いてください（ZIPの中から直接開くと、Windowsのセキュリティで「このファイルへのアクセスがブロックされています」と止められることがあります）。</div>
     <form class="grid-form" onsubmit="return false">
       <label>基準日（ヘッダーの「○年○月○日現在」）<input type="date" id="shokai-asof" value="${today}"></label>
     </form>
     <div id="shokai-preview"></div>
-    <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-shokai-zip">ZIPを作成してダウンロード</button></div>`, { wide: true });
+    <div id="shokai-saved"></div>
+    <div class="row-actions end modal-actions">
+      <button type="button" class="${canUseBackupFolder() ? 'btn-secondary' : 'btn-primary'}" id="btn-shokai-zip">ZIPでダウンロード</button>
+      ${canUseBackupFolder() ? '<button type="button" class="btn-primary" id="btn-shokai-folder">フォルダに保存（おすすめ）</button>' : ''}
+    </div>`, { wide: true });
   document.getElementById('shokai-asof').onchange = render;
   render();
 }
