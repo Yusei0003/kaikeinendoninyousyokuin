@@ -756,3 +756,7 @@ table.bulk-hire td:nth-child(3) { max-width: 170px; white-space: normal; font-si
 .hire-next p { margin: 0 0 6px; }
 .hire-next-names { margin: 0 0 8px; padding-left: 18px; columns: 2; font-size: 13px; }
 table.bulk-hire input.bulk-hours { max-width: 72px; }
+/* タブ：画面上部に固定し、右上に「新規採用を登録」をいつも表示 */
+.tabs { position: sticky; top: 0; z-index: 40; background: var(--bg); align-items: flex-start; flex-wrap: nowrap; padding-top: 4px; }
+.tabs-list { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.tab-newhire { flex: 0 0 auto; margin: 4px 0 6px 12px; white-space: nowrap; box-shadow: 0 1px 3px rgba(37, 99, 235, .25); }

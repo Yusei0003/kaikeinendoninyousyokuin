@@ -23,6 +23,7 @@
 </header>
 
 <nav class="tabs">
+  <div class="tabs-list">
   <button class="tab-btn" data-tab="staff">職員台帳</button>
   <button class="tab-btn active" data-tab="appoint">任用一覧</button>
   <button class="tab-btn" data-tab="intent">年目・任用意向</button>
@@ -39,6 +40,8 @@
   <button class="tab-btn" data-tab="law">根拠法令</button>
   <button class="tab-btn" data-tab="settings">設定・バックアップ</button>
   <button class="tab-btn" data-tab="help">使い方</button>
+  </div>
+  <button class="btn-primary tab-newhire" id="btn-newhire-global" title="①職員の登録（職員名簿の貼り付け・Excel取込）→ ②任用の登録 → ③資格取得手続の状況 の順に進みます">＋ 新規採用を登録</button>
 </nav>
 
 <main>
@@ -99,8 +102,7 @@
         <div class="row-actions">
           <label class="checkbox-label inline"><input type="checkbox" id="staff-fy-only" checked> 対象年度に任用のある職員のみ</label>
           <input type="search" id="staff-search" placeholder="番号・氏名・かなで検索">
-          <button class="btn-primary" id="btn-staff-newhire" title="①職員の登録 → ②任用の登録 → ③資格取得手続の状況 の順に進みます">新規採用を登録</button>
-          <button class="btn-secondary" id="btn-staff-add">職員を追加</button>
+          <button class="btn-primary" id="btn-staff-add">職員を追加</button>
           <button class="btn-secondary" id="btn-staff-import">職員名簿を貼り付けて取込</button>
         </div>
       </div>
@@ -124,7 +126,6 @@
             <option value="canceled">取消</option>
           </select>
           <label class="checkbox-label inline"><input type="checkbox" id="appoint-issue-only"> 要確認のみ</label>
-          <button class="btn-primary" id="btn-appoint-newhire" title="①職員の登録 → ②任用の登録 → ③資格取得手続の状況 の順に進みます">新規採用を登録</button>
           <button class="btn-primary" id="btn-appoint-add">任用を登録</button>
           <button class="btn-secondary" id="btn-appoint-next" title="「再度の任用」タブで、3年目でなく本人が「希望する」職員の翌年度の任用をまとめて作ります">翌年度の任用をまとめて作成</button>
           <button class="btn-secondary" id="btn-appoint-import">任用を取り込む</button>

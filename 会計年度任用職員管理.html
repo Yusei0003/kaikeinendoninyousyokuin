@@ -769,6 +769,10 @@ table.bulk-hire td:nth-child(3) { max-width: 170px; white-space: normal; font-si
 .hire-next p { margin: 0 0 6px; }
 .hire-next-names { margin: 0 0 8px; padding-left: 18px; columns: 2; font-size: 13px; }
 table.bulk-hire input.bulk-hours { max-width: 72px; }
+/* タブ：画面上部に固定し、右上に「新規採用を登録」をいつも表示 */
+.tabs { position: sticky; top: 0; z-index: 40; background: var(--bg); align-items: flex-start; flex-wrap: nowrap; padding-top: 4px; }
+.tabs-list { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.tab-newhire { flex: 0 0 auto; margin: 4px 0 6px 12px; white-space: nowrap; box-shadow: 0 1px 3px rgba(37, 99, 235, .25); }
 
 </style>
 </head>
@@ -789,6 +793,7 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
 </header>
 
 <nav class="tabs">
+  <div class="tabs-list">
   <button class="tab-btn" data-tab="staff">職員台帳</button>
   <button class="tab-btn active" data-tab="appoint">任用一覧</button>
   <button class="tab-btn" data-tab="intent">年目・任用意向</button>
@@ -805,6 +810,8 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
   <button class="tab-btn" data-tab="law">根拠法令</button>
   <button class="tab-btn" data-tab="settings">設定・バックアップ</button>
   <button class="tab-btn" data-tab="help">使い方</button>
+  </div>
+  <button class="btn-primary tab-newhire" id="btn-newhire-global" title="①職員の登録（職員名簿の貼り付け・Excel取込）→ ②任用の登録 → ③資格取得手続の状況 の順に進みます">＋ 新規採用を登録</button>
 </nav>
 
 <main>
@@ -865,8 +872,7 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
         <div class="row-actions">
           <label class="checkbox-label inline"><input type="checkbox" id="staff-fy-only" checked> 対象年度に任用のある職員のみ</label>
           <input type="search" id="staff-search" placeholder="番号・氏名・かなで検索">
-          <button class="btn-primary" id="btn-staff-newhire" title="①職員の登録 → ②任用の登録 → ③資格取得手続の状況 の順に進みます">新規採用を登録</button>
-          <button class="btn-secondary" id="btn-staff-add">職員を追加</button>
+          <button class="btn-primary" id="btn-staff-add">職員を追加</button>
           <button class="btn-secondary" id="btn-staff-import">職員名簿を貼り付けて取込</button>
         </div>
       </div>
@@ -890,7 +896,6 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
             <option value="canceled">取消</option>
           </select>
           <label class="checkbox-label inline"><input type="checkbox" id="appoint-issue-only"> 要確認のみ</label>
-          <button class="btn-primary" id="btn-appoint-newhire" title="①職員の登録 → ②任用の登録 → ③資格取得手続の状況 の順に進みます">新規採用を登録</button>
           <button class="btn-primary" id="btn-appoint-add">任用を登録</button>
           <button class="btn-secondary" id="btn-appoint-next" title="「再度の任用」タブで、3年目でなく本人が「希望する」職員の翌年度の任用をまとめて作ります">翌年度の任用をまとめて作成</button>
           <button class="btn-secondary" id="btn-appoint-import">任用を取り込む</button>
@@ -8577,8 +8582,7 @@ function init() {
   document.getElementById('staff-fy-only').onchange = renderStaff;
   document.getElementById('btn-staff-add').onclick = () => openStaffForm(null);
   document.getElementById('btn-staff-import').onclick = () => openInlineImport('staff');
-  document.getElementById('btn-staff-newhire').onclick = startNewHire;
-  document.getElementById('btn-appoint-newhire').onclick = startNewHire;
+  document.getElementById('btn-newhire-global').onclick = startNewHire;
   document.getElementById('home-shutoku-done').onchange = renderShutokuList;
   document.getElementById('staff-search').oninput = renderStaff;
 

@@ -4215,8 +4215,7 @@ function init() {
   document.getElementById('staff-fy-only').onchange = renderStaff;
   document.getElementById('btn-staff-add').onclick = () => openStaffForm(null);
   document.getElementById('btn-staff-import').onclick = () => openInlineImport('staff');
-  document.getElementById('btn-staff-newhire').onclick = startNewHire;
-  document.getElementById('btn-appoint-newhire').onclick = startNewHire;
+  document.getElementById('btn-newhire-global').onclick = startNewHire;
   document.getElementById('home-shutoku-done').onchange = renderShutokuList;
   document.getElementById('staff-search').oninput = renderStaff;
 
