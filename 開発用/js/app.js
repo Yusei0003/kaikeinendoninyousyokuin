@@ -3413,13 +3413,18 @@ function openShokaiZip() {
       <div class="import-summary">
         <div><strong>照会の対象：${res.rows.length}人</strong>（${res.depts.length}所属）　ZIPのファイル名：${escapeHtml(res.zipName)}</div>
         <div class="muted">中身（すべてExcel）：</div>
-        <ul class="shokai-files">${res.files.map((f) => `<li>${f.kind === 'all' ? '<span class="badge ok">全体</span>' : '<span class="badge">各課</span>'} ${escapeHtml(f.path)}</li>`).join('')}</ul>
+        <ul class="shokai-files">${res.files.map((f, i) => `<li>${f.kind === 'all' ? '<span class="badge ok">全体</span>' : '<span class="badge">各課</span>'} ${escapeHtml(f.path)} <button type="button" class="btn-small" data-shokai-dl="${i}" title="このファイルだけをダウンロード">ダウンロード</button></li>`).join('')}</ul>
       </div>
       ${tableHtml(['所属名', '人数', '照会対象の職員'], res.depts.map((d) => {
         const rs = res.rows.filter((r) => r.dept === d);
         return `<tr><td>${escapeHtml(d)}</td><td>${rs.length}人</td><td>${rs.map((r) => `${escapeHtml(r.cells[3])}<small class="muted">（${r.cells[1]}年目${r.cells[11] === '〇' ? '・公募の対象' : ''}）</small>`).join('、')}</td></tr>`;
       }), '本人の希望が未回答の職員はいません。')}
       ${res.excluded.length ? `<details><summary>未回答だが照会しない職員（${res.excluded.length}人）</summary><ul>${res.excluded.map((x) => `<li>${escapeHtml(staffName(x.appt.staffId))}（${escapeHtml(x.appt.dept || '')}）：${escapeHtml(x.reason)}</li>`).join('')}</ul></details>` : ''}`;
+    box.querySelectorAll('[data-shokai-dl]').forEach((b) => (b.onclick = () => {
+      const f = res.files[Number(b.dataset.shokaiDl)];
+      const name = f.path.split('/').pop();
+      downloadBlob(f.kind === 'all' ? name : `照会_${name}`, new Blob([f.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    }));
     const btn = document.getElementById('btn-shokai-zip');
     btn.disabled = !res.rows.length;
     btn.onclick = () => {

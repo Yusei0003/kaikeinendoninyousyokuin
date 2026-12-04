@@ -1253,3 +1253,23 @@ test('年休：月額パートは週29時間未満なら「1週間の勤務日�
   // フルは従来どおり週5日
   assert.strictEqual(C.annualLeaveDays(d, appt({ type: 'full', payType: 'monthly', weeklyHours: 38.75, yearInService: 1 }), d.settings), 10);
 });
+
+test('xlsx の中身は一般的なZIPの形（英数字の名前にはUTF-8フラグ・拡張フィールドを付けない）', () => {
+  const bytes = C.buildXlsx([{ name: '会計年度一覧', kind: 'list', header: '&L見出し', rows: [[1, 1, 'フル', '架空 太郎', { date: '1990-01-01' }, { date: '' }, '市民課', '事務', '', '可', { input: '' }, '-', '']] }]);
+  const dv = new DataView(bytes.buffer);
+  const names = [];
+  let p = 0;
+  while (dv.getUint32(p, true) === 0x04034b50) {
+    const flag = dv.getUint16(p + 6, true);
+    const size = dv.getUint32(p + 18, true);
+    const nl = dv.getUint16(p + 26, true);
+    const el = dv.getUint16(p + 28, true);
+    names.push(new TextDecoder().decode(bytes.slice(p + 30, p + 30 + nl)));
+    assert.deepStrictEqual([flag, el], [0, 0]);
+    p += 30 + nl + el + size;
+  }
+  assert.deepStrictEqual(names, ['[Content_Types].xml', '_rels/.rels', 'docProps/core.xml', 'docProps/app.xml', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/styles.xml', 'xl/worksheets/sheet1.xml']);
+  // 日本語の名前（外側のZIP）にはUTF-8フラグを付ける
+  const outer = C.zipFiles([{ name: '各課/01_市民課.xlsx', data: bytes }]);
+  assert.strictEqual(new DataView(outer.buffer).getUint16(6, true), 0x0800);
+});

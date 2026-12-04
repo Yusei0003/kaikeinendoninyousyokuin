@@ -4318,8 +4318,15 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     });
     const files = [
       { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
-        + ws.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>' },
-      { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+        + ws.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')
+        + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+        + '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>' },
+      { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+        + '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>' },
+      { name: 'docProps/core.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+        + `<dc:creator>会計年度任用職員管理</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}</dcterms:created></cp:coreProperties>` },
+      { name: 'docProps/app.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Microsoft Excel</Application></Properties>' },
       { name: 'xl/workbook.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>'
         + sheets.map((sh, i) => `<sheet name="${xmlEsc(sh.name.slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets>'
         + (defined.length ? `<definedNames>${defined.join('')}</definedNames>` : '') + '</workbook>' },
@@ -4355,19 +4362,24 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       const name = enc.encode(f.name);
       const data = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
       const crc = crc32(data);
-      // Info-ZIP Unicode Path Extra Field (0x7075)：UTF-8 フラグを見ない解凍ソフト向け
-      const extra = new Uint8Array(4 + 5 + name.length);
-      const ev = new DataView(extra.buffer);
-      ev.setUint16(0, 0x7075, true); ev.setUint16(2, 5 + name.length, true); extra[4] = 1; ev.setUint32(5, crc32(name), true); extra.set(name, 9);
+      // 日本語の名前だけ UTF-8 フラグと Info-ZIP Unicode Path Extra Field (0x7075) を付ける。
+      // 英数字だけの名前（xlsx の中身など）は付けない（Excel が開く一般的な形にそろえる）
+      const utf8 = /[^\x20-\x7e]/.test(f.name);
+      const extra = utf8 ? new Uint8Array(4 + 5 + name.length) : new Uint8Array(0);
+      if (utf8) {
+        const ev = new DataView(extra.buffer);
+        ev.setUint16(0, 0x7075, true); ev.setUint16(2, 5 + name.length, true); extra[4] = 1; ev.setUint32(5, crc32(name), true); extra.set(name, 9);
+      }
+      const flag = utf8 ? 0x0800 : 0;
       const lh = new Uint8Array(30 + name.length + extra.length);
       const lv = new DataView(lh.buffer);
-      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(8, 0, true);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, flag, true); lv.setUint16(8, 0, true);
       lv.setUint16(10, dosTime, true); lv.setUint16(12, dosDate, true); lv.setUint32(14, crc, true);
       lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true); lv.setUint16(26, name.length, true); lv.setUint16(28, extra.length, true);
       lh.set(name, 30); lh.set(extra, 30 + name.length);
       const ch = new Uint8Array(46 + name.length + extra.length);
       const cv = new DataView(ch.buffer);
-      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, flag, true); cv.setUint16(10, 0, true);
       cv.setUint16(12, dosTime, true); cv.setUint16(14, dosDate, true); cv.setUint32(16, crc, true);
       cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true); cv.setUint16(28, name.length, true); cv.setUint16(30, extra.length, true);
       cv.setUint32(42, offset, true);
@@ -7833,13 +7845,18 @@ function openShokaiZip() {
       <div class="import-summary">
         <div><strong>照会の対象：${res.rows.length}人</strong>（${res.depts.length}所属）　ZIPのファイル名：${escapeHtml(res.zipName)}</div>
         <div class="muted">中身（すべてExcel）：</div>
-        <ul class="shokai-files">${res.files.map((f) => `<li>${f.kind === 'all' ? '<span class="badge ok">全体</span>' : '<span class="badge">各課</span>'} ${escapeHtml(f.path)}</li>`).join('')}</ul>
+        <ul class="shokai-files">${res.files.map((f, i) => `<li>${f.kind === 'all' ? '<span class="badge ok">全体</span>' : '<span class="badge">各課</span>'} ${escapeHtml(f.path)} <button type="button" class="btn-small" data-shokai-dl="${i}" title="このファイルだけをダウンロード">ダウンロード</button></li>`).join('')}</ul>
       </div>
       ${tableHtml(['所属名', '人数', '照会対象の職員'], res.depts.map((d) => {
         const rs = res.rows.filter((r) => r.dept === d);
         return `<tr><td>${escapeHtml(d)}</td><td>${rs.length}人</td><td>${rs.map((r) => `${escapeHtml(r.cells[3])}<small class="muted">（${r.cells[1]}年目${r.cells[11] === '〇' ? '・公募の対象' : ''}）</small>`).join('、')}</td></tr>`;
       }), '本人の希望が未回答の職員はいません。')}
       ${res.excluded.length ? `<details><summary>未回答だが照会しない職員（${res.excluded.length}人）</summary><ul>${res.excluded.map((x) => `<li>${escapeHtml(staffName(x.appt.staffId))}（${escapeHtml(x.appt.dept || '')}）：${escapeHtml(x.reason)}</li>`).join('')}</ul></details>` : ''}`;
+    box.querySelectorAll('[data-shokai-dl]').forEach((b) => (b.onclick = () => {
+      const f = res.files[Number(b.dataset.shokaiDl)];
+      const name = f.path.split('/').pop();
+      downloadBlob(f.kind === 'all' ? name : `照会_${name}`, new Blob([f.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    }));
     const btn = document.getElementById('btn-shokai-zip');
     btn.disabled = !res.rows.length;
     btn.onclick = () => {
