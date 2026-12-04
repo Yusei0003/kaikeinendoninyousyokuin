@@ -308,11 +308,21 @@ test('年休の付与日数（市マニュアル第Ⅴ章1）と3年周期の1�
   assert.strictEqual(C.annualLeaveDays(d, hGrant, s), null);
   assert.strictEqual(C.annualLeaveDays(d, { ...hGrant, weeklyDays: 3 }, s), 5);
   assert.strictEqual(C.annualLeaveDays(d, { ...hGrant, annualWorkDays: 130 }, s), 5);
-  // 日額パート（週3日）：任期が短くても既定は付与、「付与しない」を選べば0日
-  const daily = appt({ id: 'dy', type: 'part', payType: 'daily', weeklyDays: 3, weeklyHours: 20, yearInService: 1, end: '2026-08-31' });
+  // 日額パート（週3日）：任期6月以上は付与、「付与しない」を選べば0日
+  const daily = appt({ id: 'dy', type: 'part', payType: 'daily', weeklyDays: 3, weeklyHours: 20, yearInService: 1 });
   assert.strictEqual(C.annualLeaveDays(d, daily, s), 5);
   assert.strictEqual(C.annualLeaveDays(d, { ...daily, leaveGrant: 'none' }, s), 0);
   assert.ok(C.validateAppointment({ ...daily, leaveGrant: 'none', annualLeave: 5 }, d, s).some((i) => /付与しない/.test(i.msg)));
+  // 任期6月未満（4/1〜8/31＝5か月）は表の対象外で付与しない（市マニュアル第Ⅴ章1）。「付与する」にすれば表で判定
+  const short = { ...daily, end: '2026-08-31' };
+  const si = C.annualLeaveInfo(d, short, s);
+  assert.deepStrictEqual([si.granted, si.days, si.shortTerm], [false, 0, true]);
+  assert.match(si.reason, /任期が5か月（6月未満）/);
+  assert.strictEqual(C.annualLeaveDays(d, { ...short, leaveGrant: 'grant' }, s), 5);
+  assert.strictEqual(C.annualLeaveDays(d, { ...daily, end: '2026-09-30' }, s), 5); // ちょうど6か月は付与
+  // 以前の判定で入った日数（表どおりの5日）が残っていれば知らせる。手で入れた別の日数は知らせない
+  assert.ok(C.validateAppointment({ ...short, annualLeave: 5 }, d, s).some((i) => /6月未満/.test(i.msg)));
+  assert.ok(!C.validateAppointment({ ...short, annualLeave: 2 }, d, s).some((i) => /年休/.test(i.msg)));
 });
 
 test('勤続は公募をまたいでも通算し、3年周期の年目は公募で1年目に戻る', () => {
@@ -363,13 +373,14 @@ test('勤続が途切れた場合・履歴がない場合・勤続開始日の�
 test('年休：継続勤務年数の1年未満の端数は1年とみなす', () => {
   const d = baseData();
   const full = (over) => appt({ type: 'full', payType: 'monthly', weeklyHours: 38.75, ...over });
-  // R5.11.1採用（任期5か月でも既定は付与：任用の日で10日）→ R6.4.1は端数5か月で1年
+  // R5.11.1採用（任期5か月：6月未満のため既定は付与しない、「付与する」なら任用の日で10日）→ R6.4.1は端数5か月で1年
   const r5 = full({ id: 'r5', fiscalYear: 2023, start: '2023-11-01', end: '2024-03-31', recruitMethod: 'public' });
   const r6 = full({ id: 'r6', fiscalYear: 2024, start: '2024-04-01', end: '2025-03-31', recruitMethod: 'reappoint' });
   const r7 = full({ id: 'r7', fiscalYear: 2025, start: '2025-04-01', end: '2026-03-31', recruitMethod: 'reappoint' });
   d.appointments.push(r5, r6, r7);
   assert.strictEqual(C.continuousServiceYears(d, r5), 0);
-  assert.strictEqual(C.annualLeaveDays(d, r5, d.settings), 10);
+  assert.strictEqual(C.annualLeaveDays(d, r5, d.settings), 0);
+  assert.strictEqual(C.annualLeaveDays(d, { ...r5, leaveGrant: 'grant' }, d.settings), 10);
   assert.strictEqual(C.annualLeaveDays(d, { ...r5, leaveGrant: 'none' }, d.settings), 0);
   assert.strictEqual(C.continuousServiceYears(d, r6), 1);
   assert.strictEqual(C.annualLeaveDays(d, r6, d.settings), 11);
@@ -1220,4 +1231,25 @@ test('名簿から取り込んだ職員の新規採用の任用（区分・週�
   assert.strictEqual(d.appointments.length, 0); // data にはまだ入れない
   // 採用日がない職員は既定の開始日（その年度末まで）
   assert.deepStrictEqual(C.hireDefaultsFromStaff({ id: 'x' }, '2026-04-01').end, '2027-03-31');
+});
+
+test('年休：月額パートは週29時間未満なら「1週間の勤務日数」が必要', () => {
+  const d = baseData();
+  const m = (over) => appt({ type: 'part', payType: 'monthly', yearInService: 1, ...over });
+  // 週29時間以上：勤務日数が空欄でも「5日以上」の欄（ただし書）
+  assert.strictEqual(C.annualLeaveDays(d, m({ weeklyHours: 30 }), d.settings), 10);
+  // 週29時間未満で勤務日数が空欄：判定できない（警告）
+  const blank = m({ weeklyHours: 24 });
+  const info = C.annualLeaveInfo(d, blank, d.settings);
+  assert.strictEqual(info.days, null);
+  assert.match(info.reason, /週24時間（29時間未満）の月額パートは「1週間の勤務日数」を入れてください/);
+  assert.ok(C.validateAppointment(blank, d, d.settings).some((i) => /年休の日数を決められません/.test(i.msg)));
+  // 勤務日数を入れれば表のその欄
+  assert.strictEqual(C.annualLeaveDays(d, m({ weeklyHours: 24, weeklyDays: 4 }), d.settings), 7);
+  assert.strictEqual(C.annualLeaveDays(d, m({ weeklyHours: 24, weeklyDays: 5 }), d.settings), 10);
+  assert.ok(!C.validateAppointment(m({ weeklyHours: 24, weeklyDays: 4 }), d, d.settings).some((i) => /年休の日数を決められません/.test(i.msg)));
+  // 勤務時間も空欄
+  assert.match(C.annualLeaveInfo(d, m({ weeklyHours: '' }), d.settings).reason, /週の勤務時間を入れてください/);
+  // フルは従来どおり週5日
+  assert.strictEqual(C.annualLeaveDays(d, appt({ type: 'full', payType: 'monthly', weeklyHours: 38.75, yearInService: 1 }), d.settings), 10);
 });

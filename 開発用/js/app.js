@@ -788,7 +788,7 @@ function appointFields(fy, values, sugg, { isNew, onNewStaff } = {}) {
     { key: 'salaryStep', label: '号', type: 'number', dynHint: true },
     { key: 'baseAmount', label: '基礎額（円）', type: 'number', dynHint: true, hint: '給料・報酬額の算定に使います（月額パートは基礎額×週時間÷フルの時間）' },
     { key: 'payAmount', label: '給料・報酬額（円）', type: 'number', badge: true, dynHint: true },
-    { key: 'weeklyDays', label: '1週間の勤務日数', type: 'number', hint: '日額・時間額パートは入力（年休の判定に使用）' },
+    { key: 'weeklyDays', label: '1週間の勤務日数', type: 'number', hint: '月額パート（週29時間未満）・日額・時間額パートは入力（年休の表の欄に使用）' },
     { key: 'hoursText', label: '勤務時間の記載（週時間が空欄のとき）', placeholder: '例：随時' },
     { key: 'annualWorkDays', label: '任用期間の勤務日数（週で定めない場合）', type: 'number' },
     { type: 'heading', label: '判定で自動入力する項目', section: 'closed', id: 'auto', note: '区分・任用期間・勤務時間から市マニュアルに沿って自動で入ります。書き換えた項目は「手入力」になり、それ以降は自動では変わりません（「判定どおりにする」で戻せます）。' },
@@ -1630,7 +1630,7 @@ function openNewHireAppoint(staffIds, note = '') {
     make: (v) => ({ staff: st, isNewStaff: false, draft: C.newHireDraft(DATA, st, v, DATA.settings) }),
   }));
   openHireAppointTable({ title: `新規採用 ②任用の登録（${rows.length}人）`, rows, flow: true, note,
-    intro: '職員名簿の所属・職名・採用日（〜年度末）を入れてあります。区分・週の勤務時間を入れてください（勤務時間から社会保険・雇用保険を判定し、③資格取得手続に使います）。報酬など、ここにない項目は ③ の画面の「任用を編集」で入れられます。' });
+    intro: '職員名簿の所属・職名・採用日（〜年度末）を入れてあります。区分・週の勤務時間（週29時間未満の月額パート・日額・時間額パートは週の日数も）を入れてください（勤務時間から社会保険・雇用保険を判定して③資格取得手続に、週の日数は年休の判定に使います）。報酬など、ここにない項目は ③ の画面の「任用を編集」で入れられます。' });
 }
 /** 1人だけ手で入力（① 職員のフォーム → ② 任用のフォーム → ③） */
 function startNewHireManual() {
@@ -1793,6 +1793,7 @@ function openHireAppointTable({ title, rows, intro, flow, note }) {
       <td><input class="bulk-in" data-k="title" value="${escapeHtml(r.def.title || '')}" placeholder="職名・業務"></td>
       <td><select class="bulk-in" data-k="kubun">${kubunOpts(r.def.kubun)}</select></td>
       <td><input type="number" step="0.25" class="bulk-in bulk-hours" data-k="weeklyHours" value="${r.def.kubun === 'full' ? S.fullTimeWeeklyHours : escapeHtml(r.def.weeklyHours || '')}" placeholder="時間"></td>
+      <td><input type="number" step="1" min="1" max="7" class="bulk-in bulk-days" data-k="weeklyDays" value="${r.def.kubun === 'full' ? 5 : escapeHtml(r.def.weeklyDays || '')}" placeholder="日" title="1週間の勤務日数（週29時間未満の月額パート・日額・時間額パートは年休の判定に必要）"></td>
       <td><input type="date" class="bulk-in" data-k="start" value="${r.def.start || ''}"></td>
       <td><input type="date" class="bulk-in" data-k="end" value="${r.def.end || ''}"></td></tr>`;
   openModal(title, `
@@ -1804,16 +1805,17 @@ function openHireAppointTable({ title, rows, intro, flow, note }) {
       <input class="bulk-all" data-k="dept" placeholder="所属"><input class="bulk-all" data-k="title" placeholder="職名・業務">
       <select class="bulk-all" data-k="kubun"><option value="">区分</option>${kubunOpts('')}</select>
       <input type="number" step="0.25" class="bulk-all" data-k="weeklyHours" placeholder="週時間">
+      <input type="number" step="1" class="bulk-all" data-k="weeklyDays" placeholder="週日数">
       <input type="date" class="bulk-all" data-k="start" title="開始日"><input type="date" class="bulk-all" data-k="end" title="終了日">
       <button type="button" class="btn-small" id="btn-bulk-all">入れる</button>
     </div>
-    <div class="table-wrap"><table class="bulk-hire"><thead><tr><th>登録</th><th>氏名</th><th>所属</th><th>職名・業務</th><th>区分</th><th>週の時間</th><th>開始日</th><th>終了日</th></tr></thead>
+    <div class="table-wrap"><table class="bulk-hire"><thead><tr><th>登録</th><th>氏名</th><th>所属</th><th>職名・業務</th><th>区分</th><th>週の時間</th><th>週の日数</th><th>開始日</th><th>終了日</th></tr></thead>
       <tbody>${rows.map(rowHtml).join('')}</tbody></table></div>
     <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-bulk-run">${flow ? 'チェックした人を登録して ③資格取得手続へ' : 'チェックした人を登録'}</button></div>`, { wide: true });
   // 区分をフルにしたら週の時間をフルの時間に
   document.querySelectorAll('[data-bulk-row] select[data-k="kubun"]').forEach((sel) => (sel.onchange = () => {
     const h = sel.closest('tr').querySelector('[data-k="weeklyHours"]');
-    if (sel.value === 'full') h.value = S.fullTimeWeeklyHours;
+    if (sel.value === 'full') { h.value = S.fullTimeWeeklyHours; sel.closest('tr').querySelector('[data-k="weeklyDays"]').value = 5; }
   }));
   document.getElementById('btn-bulk-all').onclick = () => {
     document.querySelectorAll('.bulk-all').forEach((inp) => {
@@ -2911,7 +2913,7 @@ const LAWS = [
       '第Ⅲ章1・2：給料＝基礎額、月額報酬＝基礎額×週時間/38.75、日額＝基礎額/21、時間額＝基礎額/162.75（1円未満切捨て） → 給料・報酬額の点検・自動計算',
       '第Ⅲ章3：支給日（フル・月額パート＝当月21日、日額・時間額パート＝翌月21日） → 支給日の点検',
       '第Ⅳ章10：期末手当＝任用期間6か月以上かつ週15時間30分以上 → 期末手当の判定',
-      '第Ⅴ章1：年次休暇（6月以上の任期の職員、週の勤務日数と継続勤務年数による表） → 年休の判定',
+      '第Ⅴ章1：年次休暇（6月以上の任期の職員、週の勤務日数と継続勤務年数による表） → 年休の判定（任期6月未満は既定で付与しない）',
       '第Ⅶ章1・2：社会保険（週29時間以上＝共済短期＋厚生年金、フルは12月経過で共済組合）、雇用保険（週20時間以上かつ31日以上、フルは6月経過で退職手当） → 保険の判定（切替日の数え方は【国】地方公務員等共済組合法・総合事務組合 退職手当支給条例第2条による）',
       '第Ⅶ章4：健康診断・ストレスチェック（任用1年かつ週29時間以上） → 判定表示',
       '第Ⅶ章5：人事評価（任期・フル/パートにかかわらず対象。任用の優先権は与えない） → 人事評価タブ',

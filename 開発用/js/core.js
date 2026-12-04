@@ -58,6 +58,8 @@
     healthCheckHours: 29,
     // 年休：週4日以内でも週この時間以上なら「5日以上」の区分（年次休暇の規定のただし書）
     leaveFullColumnHours: 29,
+    // 年休：表で付与するのは任期がこの月数以上の職員（市マニュアル第Ⅴ章1：6月以上の任期の職員）
+    leaveMinTermMonths: 6,
     // 任期満了の何日前から一覧に警告表示するか
     expiryAlertDays: 60,
     // 評価段階（上位から）
@@ -709,7 +711,12 @@
   ];
   /** 年休の表の列（週の勤務日数、なければ任用期間の勤務日数から）。判定できなければ null、対象外は -1 */
   function annualLeaveColumn(appt, settings) {
-    const wd = Number(appt.weeklyDays) || (appt.type === 'full' || appt.payType === 'monthly' ? 5 : 0);
+    const wd = Number(appt.weeklyDays) || (appt.type === 'full' ? 5 : 0);
+    // 月額パートで勤務日数が空欄：週29時間以上ならただし書で「5日以上」、29時間未満は勤務日数がないと決められない
+    if (!wd && appt.type === 'part' && (appt.payType || 'monthly') === 'monthly' && !Number(appt.annualWorkDays)) {
+      const h = hoursOf(appt);
+      return h != null && h >= Number((settings || {}).leaveFullColumnHours || 29) ? 0 : null;
+    }
     if (wd) {
       if (wd >= 5) return 0;
       // ただし書：週の勤務日が4日以内でも、週の勤務時間が29時間以上なら「5日以上」の区分
@@ -727,16 +734,27 @@
     return -1;
   }
   const LEAVE_GRANT_LABEL = {
-    '': '自動（時間額パートは付与しない、それ以外は付与する）',
-    grant: '付与する',
-    none: '付与しない（任期が短い等）',
+    '': '自動（任期6月未満・時間額パートは付与しない、それ以外は付与する）',
+    grant: '付与する（任期6月未満・時間額パートでも表で判定）',
+    none: '付与しない',
   };
+  /** 年休の表の列が決められない理由 */
+  function leaveColumnMissingReason(appt, settings) {
+    if (appt.type === 'part' && (appt.payType || 'monthly') === 'monthly') {
+      const h = hoursOf(appt);
+      const th = Number((settings || {}).leaveFullColumnHours || 29);
+      return h == null ? `月額パートは週の勤務時間を入れてください（${th}時間未満なら「1週間の勤務日数」も）`
+        : `週${h}時間（${th}時間未満）の月額パートは「1週間の勤務日数」を入れてください（例：週4日なら表の4日の欄）`;
+    }
+    return '週の勤務日数（または任用期間の勤務日数）が未入力';
+  }
   /**
    * 年次休暇の付与の判定。前年度からの繰越分は含まない。
    *  - 任用ごとの「年休の付与」（leaveGrant）：自動／付与する／付与しない。
-   *    自動では、時間額パートは付与しない（必要な人は「付与する」にするか日数を手入力）、
-   *    それ以外は任期の長短にかかわらず付与する（任期が短く付与しない場合は「付与しない」を選ぶ）。
-   *  - 日数は表（市マニュアル第Ⅴ章1）の、週の勤務日数（フル・月額パートは5日）または任用期間の勤務日数の欄
+   *    自動では、任期6月未満（市マニュアル第Ⅴ章1：表は6月以上の任期の職員）と時間額パートは付与しない
+   *    （必要な人は「付与する」にするか日数を手入力）、それ以外は付与する。
+   *  - 日数は表（市マニュアル第Ⅴ章1）の、週の勤務日数（フルは5日。月額パートは週29時間以上なら5日以上の欄、
+   *    29時間未満は勤務日数の入力が必要）または任用期間の勤務日数の欄
    *    ×継続勤務年数の行。
    * 戻り値：{ granted, days, reason }。days は付与しないとき 0、判定できないとき null。
    */
@@ -747,8 +765,14 @@
       return { granted: false, days: 0, reason: '時間額パートのため付与しない（必要な場合は手入力）', defaultNone: true };
     }
     if (!parseISO(appt.start)) return { granted: true, days: null, reason: '任用期間が未入力' };
+    // 任期6月未満は表の対象外（市マニュアル第Ⅴ章1：表は6月以上の任期の職員）。必要なら「付与する」か日数を手入力
+    const minM = Number((settings || {}).leaveMinTermMonths ?? 6);
+    const tm = termMonths(appt);
+    if (mode === '' && tm != null && tm < minM) {
+      return { granted: false, days: 0, reason: `任期が${tm}か月（${minM}月未満）のため付与しない（市マニュアル第Ⅴ章1：表は${minM}月以上の任期の職員）`, defaultNone: true, shortTerm: true };
+    }
     const col = annualLeaveColumn(appt, settings);
-    if (col == null) return { granted: true, days: null, reason: '週の勤務日数（または任用期間の勤務日数）が未入力' };
+    if (col == null) return { granted: true, days: null, reason: leaveColumnMissingReason(appt, settings), needDays: true };
     if (col < 0) return { granted: true, days: 0, reason: '任用期間の勤務日数が48日未満' };
     const years = Math.min(continuousServiceYears(data, appt) || 0, 6);
     return { granted: true, days: ANNUAL_LEAVE_TABLE[years][col], reason: '' };
@@ -849,10 +873,17 @@
         warn(`雇用保険／退職手当は「${sug.value}」と判定されます（入力：${appt.empIns}）。`, MAN('第Ⅶ章2'));
       }
     }
+    if (appt.staffId && appt.status !== 'canceled') {
+      const li = annualLeaveInfo(data, appt, settings);
+      if (li.needDays && /月額パート/.test(li.reason)) warn(`年休の日数を決められません：${li.reason}。`, `${MAN('第Ⅴ章1')}／年次休暇の規定（週29時間以上のただし書）`);
+    }
     if (appt.annualLeave !== '' && appt.annualLeave != null && appt.staffId) {
       const info = annualLeaveInfo(data, appt, settings);
       const days = info.days;
-      if (!info.granted && !info.defaultNone && Number(appt.annualLeave) > 0) {
+      // 任期6月未満：以前の判定（任期にかかわらず付与）で入った日数が残っていないか
+      if (info.shortTerm && Number(appt.annualLeave) > 0 && Number(appt.annualLeave) === ANNUAL_LEAVE_TABLE[Math.min(continuousServiceYears(data, appt) || 0, 6)][annualLeaveColumn(appt, settings) ?? 0]) {
+        warn(`${info.reason}。年休が${appt.annualLeave}日入っています（以前の判定で入った日数かもしれません）。付与する場合は「年休の付与」を「付与する」にしてください。`, MAN('第Ⅴ章1'));
+      } else if (!info.granted && !info.defaultNone && Number(appt.annualLeave) > 0) {
         warn(`年休の付与が「付与しない」に設定されていますが、年休が${appt.annualLeave}日入力されています。`, MAN('第Ⅴ章1'));
       } else if (info.granted && days != null && days !== Number(appt.annualLeave)) {
         warn(`年休は${days}日と判定されます（入力：${appt.annualLeave}日。前年度からの繰越分は含めません）。`, `${MAN('第Ⅴ章1')}／年次休暇の規定（週29時間以上のただし書、継続勤務年数の端数は1年）`);
@@ -2581,6 +2612,7 @@
     const draft = applyKubun({
       id: uid('ap'), staffId: staff.id, recruitMethod: 'public', yearInService: 1,
       deptCode: v.deptCode || '', dept: v.dept || '', workplace: v.dept || '', title: v.title || '', start: v.start, end: v.end, weeklyHours: hours,
+      weeklyDays: v.weeklyDays !== '' && v.weeklyDays != null && Number(v.weeklyDays) > 0 ? Number(v.weeklyDays) : kubun === 'full' ? 5 : '',
       fiscalYear: parseISO(v.start) ? fiscalYearOf(v.start) : '', status: '', renewals: [], createdAt: new Date().toISOString(), ...extra,
     }, kubun);
     const tmp = { ...data, staff: isNewStaff ? data.staff.concat([staff]) : data.staff, appointments: data.appointments.concat([draft]) };
