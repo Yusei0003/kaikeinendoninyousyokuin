@@ -1264,14 +1264,32 @@ function openRenewForm(appt) {
     return undefined;
   }, { before: '<p class="hint">任期の更新は、同一会計年度内で任期を延長する場合に使います（【国】地方公務員法第22条の2）。翌年度の任用は「再度の任用」として新たに登録してください。</p>' });
 }
+/** 任用一覧の基準日（その年度の中。未指定・年度外なら今日、今日が年度外なら年度の初日か末日） */
+function appointAsOf() {
+  const fy = currentFy();
+  const from = C.fiscalYearStart(fy);
+  const to = C.fiscalYearEnd(fy);
+  const el = document.getElementById('appoint-asof');
+  let v = el.value;
+  if (!v || v < from || v > to) {
+    const t = todayISO();
+    v = t < from ? from : t > to ? to : t;
+    el.value = v;
+  }
+  el.min = from;
+  el.max = to;
+  return v;
+}
 function filteredAppointments() {
   const fy = currentFy();
-  const t = todayISO();
+  const t = appointAsOf();
   const q = document.getElementById('appoint-search').value.trim();
   const st = document.getElementById('appoint-status-filter').value;
+  const kb = document.getElementById('appoint-kubun-filter').value;
   const issueOnly = document.getElementById('appoint-issue-only').checked;
   return DATA.appointments
     .filter((a) => a.start && C.fiscalYearOf(a.start) === fy)
+    .filter((a) => !kb || C.kubunOf(a) === kb)
     .map((a) => ({ a, status: C.appointmentStatus(a, t), issues: a.status === 'canceled' ? [] : C.validateAppointment(a, DATA, DATA.settings) }))
     .filter((x) => !st || x.status === st)
     .filter((x) => !issueOnly || x.issues.length)
@@ -1297,6 +1315,21 @@ function serviceCell(a) {
 }
 function renderAppointments() {
   const rows = filteredAppointments();
+  // 基準日の表示と、基準日時点の人数（区分別）
+  const asOf = appointAsOf();
+  const isToday = asOf === todayISO();
+  document.getElementById('appoint-asof-title').textContent = `（${C.formatDateJa(asOf)}時点）`;
+  document.getElementById('appoint-asof-text').innerHTML = `<strong>${C.formatDateJa(asOf)}時点</strong>${isToday ? '（今日）' : ''}`;
+  document.getElementById('appoint-asof-today').hidden = isToday;
+  const fyAll = DATA.appointments.filter((a) => a.start && C.fiscalYearOf(a.start) === currentFy() && a.status !== 'canceled');
+  const activeAt = fyAll.filter((a) => C.appointmentStatus(a, asOf) === 'active');
+  const byKubun = (k) => new Set(activeAt.filter((a) => C.kubunOf(a) === k).map((a) => a.staffId)).size;
+  document.getElementById('appoint-summary').innerHTML = miniStats([
+    [`${C.formatDateJa(asOf)}に在職`, `${new Set(activeAt.map((a) => a.staffId)).size}人`, 'ok'],
+    ...Object.entries(C.KUBUN_LABEL).map(([k, l]) => [l, `${byKubun(k)}人`]),
+    ['任用予定（この日より後に開始）', `${new Set(fyAll.filter((a) => C.appointmentStatus(a, asOf) === 'planned').map((a) => a.staffId)).size}人`],
+    ['任期満了（この日より前に終了）', `${new Set(fyAll.filter((a) => C.appointmentStatus(a, asOf) === 'ended').map((a) => a.staffId)).size}人`],
+  ]);
   const dash = (v) => (v === '' || v == null ? '<span class="muted">-</span>' : escapeHtml(v));
   document.getElementById('appoint-table').innerHTML = tableHtml(
     ['年目', '公募', '勤続', '職員番号', '区分', '氏名', '所属', '業務内容', '科目', '任用期間', '時間/週', '年休', '基礎額', '給料・報酬', '期末', '社会保険', '雇保/退手', '保育士確認', '状態', '点検', ''],
@@ -4224,7 +4257,8 @@ function init() {
   document.getElementById('btn-appoint-add').onclick = () => openAppointForm(null);
   document.getElementById('btn-appoint-import').onclick = () => openInlineImport('appoint');
   document.getElementById('btn-appoint-next').onclick = () => window.activateTab('reappoint');
-  ['appoint-search', 'appoint-status-filter', 'appoint-issue-only'].forEach((id) => {
+  document.getElementById('appoint-asof-today').onclick = () => { document.getElementById('appoint-asof').value = ''; renderAppointments(); };
+  ['appoint-search', 'appoint-status-filter', 'appoint-kubun-filter', 'appoint-asof', 'appoint-issue-only'].forEach((id) => {
     document.getElementById(id).addEventListener('input', renderAppointments);
     document.getElementById(id).addEventListener('change', renderAppointments);
   });

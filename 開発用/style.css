@@ -760,3 +760,10 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
 .tabs { position: sticky; top: 0; z-index: 40; background: var(--bg); align-items: flex-start; flex-wrap: nowrap; padding-top: 4px; }
 .tabs-list { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
 .tab-newhire { flex: 0 0 auto; margin: 4px 0 6px 12px; white-space: nowrap; box-shadow: 0 1px 3px rgba(37, 99, 235, .25); }
+/* 任用一覧の基準日 */
+.asof-title { font-size: 15px; font-weight: 600; color: var(--primary); margin-left: 6px; }
+.asof-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }
+.asof-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; }
+.asof-label input { font-size: 14px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.asof-text { font-size: 15px; color: var(--primary); }
+#appoint-kubun-filter { font-size: 14px; }

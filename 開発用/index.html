@@ -115,9 +115,16 @@
   <section id="panel-appoint" class="tab-panel active">
     <div class="card">
       <div class="card-header-row">
-        <h2>任用一覧</h2>
+        <h2>任用一覧 <span class="asof-title" id="appoint-asof-title"></span></h2>
         <div class="row-actions">
           <input type="search" id="appoint-search" placeholder="氏名・所属・職名で検索">
+          <select id="appoint-kubun-filter" aria-label="区分">
+            <option value="">すべての区分</option>
+            <option value="full">フル</option>
+            <option value="part_monthly">パート(月額)</option>
+            <option value="part_daily">パート(日額)</option>
+            <option value="part_hourly">パート(時間額)</option>
+          </select>
           <select id="appoint-status-filter">
             <option value="">すべての状態</option>
             <option value="planned">任用予定</option>
@@ -132,6 +139,13 @@
           <button class="btn-secondary" id="btn-appoint-export">任用一覧（様式）で書き出す</button>
         </div>
       </div>
+      <div class="asof-bar">
+        <label class="asof-label">基準日 <input type="date" id="appoint-asof"></label>
+        <span class="asof-text" id="appoint-asof-text"></span>
+        <button type="button" class="btn-small" id="appoint-asof-today">今日にする</button>
+        <small class="muted">状態（在職中・任用予定・任期満了）と下の人数は、この日の時点で数えます。</small>
+      </div>
+      <div id="appoint-summary" class="mini-stats"></div>
       <p class="hint">総務課の「任用一覧」と同じ項目で管理します。任期は採用の日の属する会計年度の末日まで（【国】地方公務員法第22条の2）。登録時に、勤務時間・給料/報酬額（算定式）・支給日・期末手当・社会保険・雇保/退手・再度の任用の回数を市マニュアルに照らして自動で点検します。「任用一覧（様式）で書き出す」で同じ列構成のExcelを作れます。</p>
       <div id="appoint-table"></div>
     </div>
