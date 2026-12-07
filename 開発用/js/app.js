@@ -1298,6 +1298,28 @@ function filteredAppointments() {
     .sort((x, y) => String(x.a.deptCode || '').localeCompare(String(y.a.deptCode || '')) || String(x.a.dept).localeCompare(String(y.a.dept), 'ja')
       || String(staffName(x.a.staffId)).localeCompare(staffName(y.a.staffId), 'ja'));
 }
+/** 任用一覧（様式）の書き出し：基準日に在職している人だけ（既定）か、年度のすべての任用か */
+function openAppointExport() {
+  const fy = currentFy();
+  const asOf = appointAsOf();
+  const fyAppts = DATA.appointments.filter((a) => a.status !== 'canceled' && a.start && C.fiscalYearOf(a.start) === fy);
+  const gone = fyAppts.map((a) => ({ a, svc: C.inServiceAt(DATA, a, asOf) })).filter((x) => !x.svc.ok);
+  openModal('任用一覧（様式）で書き出す', `
+    <p class="hint">決裁などに使うときは、<strong>基準日に在職している人だけ</strong>を書き出してください（退職済みの人・まだ採用前の人は入りません）。基準日は任用一覧の「基準日」で変えられます。</p>
+    <div class="export-choice">
+      <label><input type="radio" name="exp-range" value="asof" checked> <strong>${C.formatDateJa(asOf)}時点で在職している人</strong>（${fyAppts.length - gone.length}件）</label>
+      <label><input type="radio" name="exp-range" value="all"> ${C.fyLabel(fy)}のすべての任用（退職済み・採用前を含む ${fyAppts.length}件）</label>
+    </div>
+    ${gone.length ? `<details class="gone-details" open><summary>${C.formatDateJa(asOf)}時点で除く人（${gone.length}件）</summary>
+      ${tableHtml(['氏名', '所属', '任期', '理由'], gone.map(({ a, svc }) => `<tr class="row-muted"><td>${escapeHtml(staffName(a.staffId))}</td><td>${escapeHtml(a.dept || '')}</td><td>${C.toWarekiShort(a.start)}〜${C.toWarekiShort(a.end)}</td><td><span class="badge ${/採用前/.test(svc.reason) ? '' : 'warn'}">${escapeHtml(svc.reason)}</span></td></tr>`))}</details>` : '<p class="success-text">基準日時点で除く人はいません。</p>'}
+    <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-exp-run">書き出す</button></div>`, { wide: true });
+  document.getElementById('btn-exp-run').onclick = () => {
+    const all = document.querySelector('input[name="exp-range"]:checked').value === 'all';
+    const rows = C.ninyoIchiranRows(DATA, fy, DATA.settings, all ? {} : { asOf });
+    writeWorkbook(`${C.fyLabel(fy)}任用者一覧_${all ? '全任用' : `${C.toWarekiShort(asOf)}時点`}_${stamp()}.xlsx`, [{ name: 'Sheet1', rows }]);
+    closeModal();
+  };
+}
 /** 公募が必要になる年度（翌年度なら強調） */
 function publicRecruitCell(a) {
   const pfy = C.publicRecruitFy(DATA, a, DATA.settings);
@@ -3286,12 +3308,19 @@ function upsertIntent(staffId, fy, patch) {
 /* ---------- 年目・任用意向 ---------- */
 function renderIntent() {
   const fy = currentFy();
-  document.getElementById('intent-title').textContent = `${fyShort(fy)}年度の職員：年目・再度の任用の可否・本人の希望`;
+  const asOf = C.defaultAsOf(fy, todayISO());
+  document.getElementById('intent-title').textContent = `${fyShort(fy)}年度の職員：年目・再度の任用の可否・本人の希望（${C.formatDateJa(asOf)}時点）`;
   const filter = document.getElementById('intent-filter').value;
-  // 対象はフルタイム・パート（月額）だけ（日額・時間額は除く）
+  // 対象はフルタイム・パート（月額）だけ（日額・時間額は除く）。基準日に在職していない人（退職済み・採用前）は別に出す
   const fyAppts = C.latestAppointmentsOfFy(DATA, fy);
   const excluded = fyAppts.filter((a) => !C.isIntentTarget(a));
-  const all = sortByDept(fyAppts.filter(C.isIntentTarget)).map((a) => {
+  const gone = sortByDept(fyAppts.filter(C.isIntentTarget)).map((a) => ({ a, svc: C.inServiceAt(DATA, a, asOf) })).filter((x) => !x.svc.ok);
+  const goneBox = document.getElementById('intent-gone');
+  if (goneBox) {
+    goneBox.innerHTML = gone.length ? `<details class="gone-details"><summary>${C.formatDateJa(asOf)}に在職していない職員（退職済み・採用前）${gone.length}人：一覧・集計・照会・書き出しには含めません</summary>
+      ${tableHtml(['氏名', '所属・業務内容', '任期', '理由'], gone.map(({ a, svc }) => `<tr class="row-muted"><td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}<br><small class="muted">${escapeHtml(a.title)}</small></td><td>${C.toWarekiShort(a.start)}〜${C.toWarekiShort(a.end)}</td><td><span class="badge ${/採用前/.test(svc.reason) ? '' : 'warn'}">${escapeHtml(svc.reason)}</span></td></tr>`))}</details>` : '';
+  }
+  const all = sortByDept(fyAppts.filter((a) => C.isIntentTarget(a) && C.inServiceAt(DATA, a, asOf).ok)).map((a) => {
     const ev = C.evaluationFor(DATA, a.staffId, fy);
     return { a, ev, year: C.yearInServiceOf(DATA, a), pfy: C.publicRecruitFy(DATA, a, DATA.settings), st: C.continuationStatus(DATA, a, DATA.settings), elig: C.reappointEligibility(DATA, a, DATA.settings) };
   });
@@ -3404,7 +3433,7 @@ async function saveShokaiToFolder(res) {
 /** 本人の希望が未回答の職員の照会一覧（全体＋各課）をまとめたZIP */
 function openShokaiZip() {
   const fy = currentFy();
-  const today = C.toISO(new Date());
+  const today = C.defaultAsOf(fy, todayISO());
   const render = () => {
     const asOf = document.getElementById('shokai-asof').value || today;
     const res = C.buildShokaiFiles(DATA, fy, DATA.settings, asOf, sortByDept);
@@ -3419,7 +3448,8 @@ function openShokaiZip() {
         const rs = res.rows.filter((r) => r.dept === d);
         return `<tr><td>${escapeHtml(d)}</td><td>${rs.length}人</td><td>${rs.map((r) => `${escapeHtml(r.cells[3])}<small class="muted">（${r.cells[1]}年目${r.cells[11] === '〇' ? '・公募の対象' : ''}）</small>`).join('、')}</td></tr>`;
       }), '本人の希望が未回答の職員はいません。')}
-      ${res.excluded.length ? `<details><summary>未回答だが照会しない職員（${res.excluded.length}人）</summary><ul>${res.excluded.map((x) => `<li>${escapeHtml(staffName(x.appt.staffId))}（${escapeHtml(x.appt.dept || '')}）：${escapeHtml(x.reason)}</li>`).join('')}</ul></details>` : ''}`;
+      ${res.excluded.length ? `<details class="gone-details"${res.excluded.some((x) => ['retired', 'ended', 'notStarted', 'notHired', 'jinjiOut', 'retirePlanned'].includes(x.code)) ? ' open' : ''}><summary>未回答だが照会しない職員（${res.excluded.length}人）：退職済み・採用前・退職予定・翌年度登録済みなど</summary>
+        ${tableHtml(['氏名', '所属', '理由'], res.excluded.map((x) => `<tr class="row-muted"><td>${escapeHtml(staffName(x.appt.staffId))}</td><td>${escapeHtml(x.appt.dept || '')}</td><td><span class="badge ${/採用前/.test(x.reason) ? '' : 'warn'}">${escapeHtml(x.reason)}</span></td></tr>`))}</details>` : ''}`;
     box.querySelectorAll('[data-shokai-dl]').forEach((b) => (b.onclick = () => {
       const f = res.files[Number(b.dataset.shokaiDl)];
       const name = f.path.split('/').pop();
@@ -3445,7 +3475,7 @@ function openShokaiZip() {
     <div class="import-source-note"><strong>「フォルダに保存」がおすすめです。</strong>選んだフォルダの中に「${escapeHtml('再度の任用の希望_照会_…')}」フォルダを作って、Excelをそのまま保存します。
       ZIPでダウンロードした場合は、<strong>ZIPを右クリック →「すべて展開」してから</strong>開いてください（ZIPの中から直接開くと、Windowsのセキュリティで「このファイルへのアクセスがブロックされています」と止められることがあります）。</div>
     <form class="grid-form" onsubmit="return false">
-      <label>基準日（ヘッダーの「○年○月○日現在」）<input type="date" id="shokai-asof" value="${today}"></label>
+      <label>基準日（ヘッダーの「○年○月○日現在」。この日に在職している人だけを照会します）<input type="date" id="shokai-asof" value="${today}"></label>
     </form>
     <div id="shokai-preview"></div>
     <div id="shokai-saved"></div>
@@ -3458,8 +3488,9 @@ function openShokaiZip() {
 }
 function exportIntent() {
   const fy = currentFy();
-  const rows = [['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '退職の意向', '翌年度の見込み']];
-  for (const a of sortByDept(C.latestAppointmentsOfFy(DATA, fy).filter(C.isIntentTarget))) {
+  const asOf = C.defaultAsOf(fy, todayISO());
+  const rows = [[`${C.formatDateJa(asOf)}時点（退職済み・採用前の職員は含めない）`], ['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '退職の意向', '翌年度の見込み']];
+  for (const a of sortByDept(C.latestAppointmentsOfFy(DATA, fy).filter((x) => C.isIntentTarget(x) && C.inServiceAt(DATA, x, asOf).ok))) {
     const s = staffById(a.staffId) || {};
     const ev = C.evaluationFor(DATA, a.staffId, fy);
     const pfy = C.publicRecruitFy(DATA, a, DATA.settings);
@@ -3469,7 +3500,7 @@ function exportIntent() {
       ev && ev.retireIntent ? `あり${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `（${ev.retireText}）` : ''}` : '',
       C.continuationStatus(DATA, a, DATA.settings).label]);
   }
-  writeWorkbook(`年目・任用意向_${C.fyLabel(fy)}_${stamp()}.xlsx`, [{ name: '年目・任用意向', rows }]);
+  writeWorkbook(`年目・任用意向_${C.fyLabel(fy)}_${C.toWarekiShort(asOf)}時点_${stamp()}.xlsx`, [{ name: '年目・任用意向', rows }]);
 }
 
 /* ---------- 公募職種 ---------- */
@@ -4309,8 +4340,7 @@ function init() {
     document.getElementById(id).addEventListener('input', renderAppointments);
     document.getElementById(id).addEventListener('change', renderAppointments);
   });
-  document.getElementById('btn-appoint-export').onclick = () =>
-    writeWorkbook(`${C.fyLabel(currentFy())}任用者一覧_${stamp()}.xlsx`, [{ name: 'Sheet1', rows: C.ninyoIchiranRows(DATA, currentFy(), DATA.settings) }]);
+  document.getElementById('btn-appoint-export').onclick = openAppointExport;
 
   document.getElementById('eval-missing-only').onchange = renderEvaluations;
   document.getElementById('btn-eval-export').onclick = () => {

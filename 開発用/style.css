@@ -767,3 +767,6 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
 .asof-label input { font-size: 14px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
 .asof-text { font-size: 15px; color: var(--primary); }
 #appoint-kubun-filter { font-size: 14px; }
+.gone-details { margin: 10px 0; border: 1px solid var(--warning-border); border-radius: 8px; padding: 6px 10px; background: var(--warning-bg); }
+.gone-details summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.export-choice { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; font-size: 14px; }

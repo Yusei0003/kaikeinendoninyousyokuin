@@ -716,7 +716,7 @@ test('年度替わり事務：令和8年度任用は通知どおりの日程、�
 
 test('年度替わり事務：回答を受け付ける課を任用・意向から挙げる', () => {
   const d = baseData();
-  d.appointments.push(appt({ id: 'a1', start: '2025-04-01', end: '2026-03-31', dept: '総務課' }));
+  d.appointments.push(appt({ id: 'a1', start: '2025-04-01', end: '2026-03-31', dept: '総務課', payType: 'monthly' }));
   C.ensureYearEnd(d, 2026);
   const n = Object.fromEntries(C.yearEndView(d, 2026, '2025-11-01', d.settings).map((x) => [x.key, x]));
   assert.deepStrictEqual(n.kibo.tracker.rows.map((r) => r.key), ['総務課']);
@@ -1272,4 +1272,42 @@ test('xlsx の中身は一般的なZIPの形（英数字の名前にはUTF-8フ�
   // 日本語の名前（外側のZIP）にはUTF-8フラグを付ける
   const outer = C.zipFiles([{ name: '各課/01_市民課.xlsx', data: bytes }]);
   assert.strictEqual(new DataView(outer.buffer).getUint16(6, true), 0x0800);
+});
+
+test('基準日に在職していない人（退職済み・採用前）は照会・書き出し・再度の任用から除く', () => {
+  const d = baseData();
+  d.staff.push(
+    { id: 's2', number: '1002', name: '退職 太郎', retireDate: '2026-10-31' },
+    { id: 's3', number: '1003', name: '採用前 花子', hireDate: '2027-01-01' },
+    { id: 's4', number: '1004', name: '途中終了 次郎' },
+    { id: 's5', number: '1005', name: '退職予定 三郎', retireDate: '2026-12-31' },
+  );
+  const full = (over) => appt({ type: 'full', payType: 'monthly', weeklyHours: 38.75, yearInService: 1, ...over });
+  const a1 = full({ staffId: 's1' });
+  const a2 = full({ staffId: 's2' }); // 名簿では退職済みだが、任用は年度末まで（退職の登録漏れ）
+  const a3 = full({ staffId: 's3', start: '2027-01-01' });
+  const a4 = full({ staffId: 's4', end: '2026-09-30' });
+  const a5 = full({ staffId: 's5' });
+  d.appointments.push(a1, a2, a3, a4, a5);
+  const asOf = '2026-12-07';
+  const codes = [a1, a2, a3, a4, a5].map((a) => C.inServiceAt(d, a, asOf).code);
+  assert.deepStrictEqual(codes, ['active', 'retired', 'notStarted', 'ended', 'active']);
+  assert.strictEqual(C.inServiceAt(d, a5, asOf).retirePlanned, '2026-12-31');
+  assert.match(C.inServiceAt(d, a2, asOf).reason, /退職済み（人事システムの退職日 R8\.10\.31）/);
+  assert.match(C.inServiceAt(d, a3, asOf).reason, /採用前/);
+  // 照会：在職中で未回答の人だけ。退職済み・採用前・退職予定は理由つきで除く
+  const sh = C.shokaiTargets(d, 2026, d.settings, asOf);
+  assert.deepStrictEqual(sh.targets.map((a) => a.staffId), ['s1']);
+  assert.deepStrictEqual(sh.excluded.map((x) => x.code).sort(), ['ended', 'notStarted', 'retirePlanned', 'retired']);
+  // 任用一覧（様式）：基準日指定なら在職者だけ（見出し1行＋在職2人）、指定なしは全員
+  assert.strictEqual(C.ninyoIchiranRows(d, 2026, d.settings, { asOf }).length, 1 + 2);
+  assert.strictEqual(C.ninyoIchiranRows(d, 2026, d.settings).length, 1 + 5);
+  // 退職の登録漏れ（名簿の退職日より任用が長い）は点検で知らせる
+  assert.ok(C.validateAppointment(a2, d, d.settings).some((i) => /退職日がR8\.10\.31ですが、任用はR9\.3\.31まで/.test(i.msg)));
+  // 再度の任用：年度途中で終わった人・名簿の退職日がある人は対象外
+  d.evaluations.push(...['s1', 's2', 's4', 's5'].map((sid) => ({ id: `e${sid}`, staffId: sid, fiscalYear: 2026, wish: 'yes', items: {} })));
+  const plan = C.buildNextYearPlan(d, 2026, d.settings);
+  const rec = Object.fromEntries(plan.map((p) => [p.staffId, p.recommend]));
+  assert.deepStrictEqual([rec.s1, rec.s2, rec.s4, rec.s5], [true, false, false, false]);
+  assert.ok(plan.find((p) => p.staffId === 's4').reasons.some((r) => /年度途中で退職/.test(r)));
 });

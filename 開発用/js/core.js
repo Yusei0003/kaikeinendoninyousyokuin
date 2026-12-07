@@ -889,6 +889,18 @@
         warn(`年休は${days}日と判定されます（入力：${appt.annualLeave}日。前年度からの繰越分は含めません）。`, `${MAN('第Ⅴ章1')}／年次休暇の規定（週29時間以上のただし書、継続勤務年数の端数は1年）`);
       }
     }
+    const rosterSt = staffOf(data, appt.staffId);
+    if (rosterSt && appt.status !== 'canceled') {
+      if (parseISO(rosterSt.retireDate) && parseISO(appt.end) && rosterSt.retireDate >= appt.start && rosterSt.retireDate < appt.end && !appt.retireType) {
+        warn(`人事システムの名簿では退職日が${toWarekiShort(rosterSt.retireDate)}ですが、任用は${toWarekiShort(appt.end)}までになっています。「退職・残留」で退職を登録してください（一覧や照会に残ってしまいます）。`, '人事システムの職員名簿');
+      }
+      if (parseISO(rosterSt.retireDate) && rosterSt.retireDate < appt.start) {
+        warn(`人事システムの名簿では${toWarekiShort(rosterSt.retireDate)}に退職していますが、その後に任用（${toWarekiShort(appt.start)}〜）があります。任用か名簿を確認してください。`, '人事システムの職員名簿');
+      }
+      if (parseISO(rosterSt.hireDate) && rosterSt.hireDate > appt.start && !appointmentsOfStaff(data, appt.staffId).some((b) => b.id !== appt.id && b.status !== 'canceled' && b.start < appt.start)) {
+        warn(`人事システムの名簿の採用日（${toWarekiShort(rosterSt.hireDate)}）より前に任用が始まっています（${toWarekiShort(appt.start)}）。任用の開始日か名簿を確認してください。`, '人事システムの職員名簿');
+      }
+    }
     const empStaff = staffOf(data, appt.staffId);
     if (s && empStaff && (empStaff.employment || []).length) {
       const inside = empStaff.employment.some((p) => p.start <= appt.start && (!p.end || appt.start <= p.end));
@@ -1380,6 +1392,9 @@
       let recommend = true;
       if (already) { recommend = false; reasons.push(`${fyLabel(nextFy)}の任用が登録済み`); }
       if (base.retireType) { recommend = false; reasons.push(`退職登録済み（${RETIRE_LABEL[base.retireType] || base.retireType}）`); }
+      const rst = staffOf(data, staffId) || {};
+      if (!base.retireType && parseISO(base.end) && base.end < fiscalYearEnd(fy)) { recommend = false; reasons.push(`任期が${toWarekiShort(base.end)}で終了（年度途中で退職）`); }
+      if (parseISO(rst.retireDate) && rst.retireDate <= fiscalYearEnd(fy)) { recommend = false; reasons.push(`人事システムの退職日 ${toWarekiShort(rst.retireDate)}`); }
       // 再度の任用は、人事評価の結果に基づく可否と本人の希望による（市マニュアル第Ⅷ章2・申送事項）
       if (ev && ev.retireIntent) { recommend = false; reasons.push('退職の意向あり'); }
       if (!ev || !ev.wish) { recommend = false; reasons.push('本人の希望が未確認'); }
@@ -1941,10 +1956,12 @@
   }
 
   /** 任用一覧の様式（同じ列構成）で書き出す行データ */
-  function ninyoIchiranRows(data, fy, settings) {
+  function ninyoIchiranRows(data, fy, settings, opts = {}) {
     const header = ICHIRAN_HEADERS.map((h) => h.replace('{FY}', toWarekiShort(fiscalYearStart(Number(fy)))));
     const list = data.appointments
       .filter((a) => a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy))
+      // opts.asOf：その日に在職している人だけ（退職済み・採用前を除く）
+      .filter((a) => !opts.asOf || inServiceAt(data, a, opts.asOf).ok)
       .sort((a, b) => String(a.deptCode || '').localeCompare(String(b.deptCode || '')) || String(a.dept || '').localeCompare(String(b.dept || ''), 'ja'));
     const rows = [header];
     for (const a of list) {
@@ -2637,7 +2654,7 @@
     const depts = (list) => [...new Set(list.map((a) => a.dept).filter(Boolean))];
     let keys = [];
     if (type === 'all') keys = depts(latest);
-    else if (type === 'wishMissing') keys = depts(latest.filter((a) => { const ev = evaluationFor(data, a.staffId, fy); return !ev || !ev.wish; }));
+    else if (type === 'wishMissing') keys = depts(latest.filter((a) => { const ev = evaluationFor(data, a.staffId, fy); return (!ev || !ev.wish) && isIntentTarget(a) && inServiceAt(data, a, defaultAsOf(fy)).ok; }));
     else if (type === 'recruit') {
       const dec = data.recruitDecisions || {};
       keys = depts([
@@ -2845,6 +2862,38 @@
     return data.appointments.filter((a) => a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(k.fy) && kamokuApplies(a) && kamokuOfAppointment(data, a) === k);
   }
 
+  /**
+   * 基準日に在職しているか（一覧・照会・書き出しの対象にしてよいか）。
+   * 退職済み：任期が基準日より前に終わっている、または退職日（人事システムの名簿・アプリの退職登録）が基準日より前。
+   * 採用前：任用の開始日、または人事システムの名簿の採用日が基準日より後。
+   * 人事システムの在職期間を取り込んでいれば、その期間に基準日が入っているかも見る。
+   * 戻り値：{ ok, code, reason, retirePlanned }（retirePlanned：在職中だが退職日が決まっている）
+   */
+  function inServiceAt(data, appt, asOf) {
+    const st = staffOf(data, appt.staffId) || {};
+    const w = (iso) => toWarekiShort(iso);
+    const no = (code, reason) => ({ ok: false, code, reason });
+    if (appt.status === 'canceled') return no('canceled', '任用を取り消し');
+    if (parseISO(st.retireDate) && st.retireDate < asOf) return no('retired', `退職済み（人事システムの退職日 ${w(st.retireDate)}）`);
+    if (appt.retireType && parseISO(appt.retireDate) && appt.retireDate < asOf) return no('retired', `退職済み（退職日 ${w(appt.retireDate)}）`);
+    if (parseISO(appt.end) && appt.end < asOf) return no('ended', `退職済み（任期が ${w(appt.end)} で終了）`);
+    if (parseISO(appt.start) && appt.start > asOf) return no('notStarted', `採用前（任用の開始 ${w(appt.start)}）`);
+    if (parseISO(st.hireDate) && st.hireDate > asOf) return no('notHired', `採用前（人事システムの採用日 ${w(st.hireDate)}）`);
+    const periods = sortedPeriods(st, false);
+    if (periods.length && !periods.some((p) => p.start <= asOf && (!p.end || p.end >= asOf))) {
+      return no('jinjiOut', '人事システムの在職期間に入っていない（退職済み・採用前の可能性）');
+    }
+    const planned = [st.retireDate, appt.retireType ? appt.retireDate : ''].filter((d) => parseISO(d) && d >= asOf).sort()[0] || '';
+    return { ok: true, code: 'active', reason: '', retirePlanned: planned };
+  }
+  /** 基準日の既定値：今日。今日がその年度の外なら、年度の初日か末日 */
+  function defaultAsOf(fy, todayISO) {
+    const t = todayISO || toISO(new Date());
+    const from = fiscalYearStart(fy);
+    const to = fiscalYearEnd(fy);
+    return t < from ? from : t > to ? to : t;
+  }
+
   // ---------------------------------------------------------------
   // 本人の希望が未回答の職員の照会（所属の補佐あて）
   // ---------------------------------------------------------------
@@ -2855,12 +2904,17 @@
    * 照会の対象者：対象年度の「年目・任用意向」の対象（フル・パート（月額））のうち、本人の希望が未回答の職員。
    * 翌年度の任用が登録済み・退職（予定）・退職の意向ありの職員は除く（除いた理由を返す）。
    */
-  function shokaiTargets(data, fy, settings) {
+  function shokaiTargets(data, fy, settings, asOf) {
     const targets = [];
     const excluded = [];
+    const day = asOf || defaultAsOf(fy);
     for (const a of latestAppointmentsOfFy(data, fy).filter(isIntentTarget)) {
       const ev = evaluationFor(data, a.staffId, fy);
       if (ev && ev.wish) continue;
+      // 基準日に在職していない人（退職済み・採用前）と、退職日が決まっている人は照会しない
+      const svc = inServiceAt(data, a, day);
+      if (!svc.ok) { excluded.push({ appt: a, reason: svc.reason, code: svc.code }); continue; }
+      if (svc.retirePlanned) { excluded.push({ appt: a, reason: `退職予定（退職日 ${toWarekiShort(svc.retirePlanned)}）`, code: 'retirePlanned' }); continue; }
       const st = continuationStatus(data, a, settings);
       const reason = st.code === 'stay' ? `${fyLabel(fy + 1)}の任用が登録済み`
         : st.code === 'leave' ? `退職（${st.detail || '登録済み'}）`
@@ -2913,7 +2967,7 @@
    * 戻り値：[{ path, kind: 'all'|'dept', dept, count, bytes }]（bytes は xlsx の Uint8Array）
    */
   function buildShokaiFiles(data, fy, settings, asOfISO, sortFn) {
-    const { targets, excluded } = shokaiTargets(data, fy, settings);
+    const { targets, excluded } = shokaiTargets(data, fy, settings, asOfISO);
     const list = sortFn ? sortFn(targets) : targets.slice().sort((x, y) => String(x.dept || '').localeCompare(String(y.dept || ''), 'ja'));
     const rows = list.map((a) => shokaiRow(data, a, fy, settings));
     const depts = [];
@@ -3133,7 +3187,7 @@
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,
