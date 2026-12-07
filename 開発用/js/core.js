@@ -890,6 +890,10 @@
       }
     }
     const rosterSt = staffOf(data, appt.staffId);
+    if (rosterSt && rosterSt.rosterMissing && !rosterSt.rosterMissing.confirmed && appt.status !== 'canceled' && !appt.retireType
+      && parseISO(appt.end) && appt.end >= rosterSt.rosterMissing.at && appt.start <= rosterSt.rosterMissing.at) {
+      warn(`最新の職員名簿（${toWarekiShort(rosterSt.rosterMissing.at)}に取込）に載っていません。退職していれば「退職を登録」、在職中なら「在職中（名簿漏れ）」にしてください。`, '人事システムの職員名簿');
+    }
     if (rosterSt && appt.status !== 'canceled') {
       if (parseISO(rosterSt.retireDate) && parseISO(appt.end) && rosterSt.retireDate >= appt.start && rosterSt.retireDate < appt.end && !appt.retireType) {
         warn(`人事システムの名簿では退職日が${toWarekiShort(rosterSt.retireDate)}ですが、任用は${toWarekiShort(appt.end)}までになっています。「退職・残留」で退職を登録してください（一覧や照会に残ってしまいます）。`, '人事システムの職員名簿');
@@ -2886,6 +2890,53 @@
     const planned = [st.retireDate, appt.retireType ? appt.retireDate : ''].filter((d) => parseISO(d) && d >= asOf).sort()[0] || '';
     return { ok: true, code: 'active', reason: '', retirePlanned: planned };
   }
+  /**
+   * 職員名簿（人事システム）に載っていない在職中の職員（退職している可能性）。
+   * 退職者は名簿から消えるので、全員分の名簿を取り込んだときに、名簿にいない在職中の職員を退職の確認対象にする。
+   * presentIds：名簿に載っていた職員のID。戻り値：[{ appt, staff }]
+   */
+  function rosterAbsent(data, presentIds, asOf) {
+    const present = new Set(presentIds);
+    const map = new Map();
+    for (const a of data.appointments) {
+      if (a.status === 'canceled' || !a.start || a.retireType) continue;
+      if (!inServiceAt(data, a, asOf).ok) continue;
+      const cur = map.get(a.staffId);
+      if (!cur || a.end > cur.end) map.set(a.staffId, a);
+    }
+    return [...map.values()].filter((a) => !present.has(a.staffId)).map((a) => ({ appt: a, staff: staffOf(data, a.staffId) || {} }));
+  }
+  /** 名簿が全員分か（在職中の職員の半分以上が名簿に載っていれば全員分とみなす） */
+  function rosterLooksFull(data, presentIds, asOf) {
+    const present = new Set(presentIds);
+    const active = new Set(data.appointments.filter((a) => a.status !== 'canceled' && a.start && inServiceAt(data, a, asOf).ok).map((a) => a.staffId));
+    if (!active.size) return false;
+    const hit = [...active].filter((id) => present.has(id)).length;
+    return hit >= Math.max(1, Math.ceil(active.size / 2));
+  }
+  /** 全員分の名簿を取り込んだ結果を記録（名簿にいない在職中の職員に rosterMissing を付け、載っていた職員からは外す） */
+  function applyRosterPresence(data, presentIds, todayISO) {
+    const present = new Set(presentIds);
+    const absent = rosterAbsent(data, presentIds, todayISO);
+    for (const id of present) { const st = staffOf(data, id); if (st) { st.rosterSeenAt = todayISO; delete st.rosterMissing; } }
+    for (const { staff } of absent) {
+      if (!staff.id) continue;
+      if (!staff.rosterMissing || staff.rosterMissing.confirmed) staff.rosterMissing = { at: todayISO };
+    }
+    data.rosterFullImportedAt = todayISO;
+    return absent;
+  }
+  /** 名簿にいないまま（退職の登録も「在職中」の確認もしていない）在職中の職員 */
+  function rosterMissingList(data, asOf) {
+    const out = [];
+    for (const st of data.staff) {
+      if (!st.rosterMissing || st.rosterMissing.confirmed) continue;
+      const appts = data.appointments.filter((a) => a.staffId === st.id && a.status !== 'canceled' && !a.retireType && inServiceAt(data, a, asOf).ok);
+      if (!appts.length) continue;
+      out.push({ staff: st, appt: appts.sort((x, y) => (x.end < y.end ? 1 : -1))[0] });
+    }
+    return out;
+  }
   /** 基準日の既定値：今日。今日がその年度の外なら、年度の初日か末日 */
   function defaultAsOf(fy, todayISO) {
     const t = todayISO || toISO(new Date());
@@ -3187,7 +3238,7 @@
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,

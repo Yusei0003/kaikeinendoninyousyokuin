@@ -1346,6 +1346,14 @@ function renderAppointments() {
   const fyAll = DATA.appointments.filter((a) => a.start && C.fiscalYearOf(a.start) === currentFy() && a.status !== 'canceled');
   const activeAt = fyAll.filter((a) => C.appointmentStatus(a, asOf) === 'active');
   const byKubun = (k) => new Set(activeAt.filter((a) => C.kubunOf(a) === k).map((a) => a.staffId)).size;
+  const missing = C.rosterMissingList(DATA, todayISO());
+  const ra = document.getElementById('appoint-roster-alert');
+  if (ra) {
+    ra.innerHTML = missing.length ? `<div class="years-alert roster-alert"><strong>最新の職員名簿（${C.toWarekiShort(DATA.rosterFullImportedAt || missing[0].staff.rosterMissing.at)}取込）に載っていない在職中の職員が ${missing.length}人 います。</strong>退職していれば退職を登録してください（このままだと一覧・照会・書き出しに入ります）。
+      <button type="button" class="btn-primary" id="btn-roster-missing">名簿にいない職員の確認</button></div>` : '';
+    const rb = document.getElementById('btn-roster-missing');
+    if (rb) rb.onclick = openRosterMissing;
+  }
   document.getElementById('appoint-summary').innerHTML = miniStats([
     [`${C.formatDateJa(asOf)}に在職`, `${new Set(activeAt.map((a) => a.staffId)).size}人`, 'ok'],
     ...Object.entries(C.KUBUN_LABEL).map(([k, l]) => [l, `${byKubun(k)}人`]),
@@ -1379,7 +1387,7 @@ function renderAppointments() {
       <td>${C.STATUS_LABEL[status]}</td>
       <td class="issues-cell">${issueBadges(issues)}${issues.length ? `<details class="issue-details"><summary>内容を見る</summary>${issuesHtml(issues)}</details>` : ''}</td>
       <td class="actions"><button class="btn-small" data-edit="${a.id}">編集</button>
-        ${status !== 'canceled' ? `<button class="btn-small" data-renew="${a.id}">任期更新</button><button class="btn-small" data-print="${a.id}">明示書</button>` : ''}
+        ${status !== 'canceled' ? `<button class="btn-small" data-renew="${a.id}">任期更新</button><button class="btn-small" data-print="${a.id}">明示書</button><button class="btn-small" data-retire-row="${a.id}">${a.retireType ? '退職の編集' : '退職'}</button>` : ''}
         <button class="btn-danger" data-del="${a.id}">削除</button></td></tr>`;
     }),
     `${C.fyLabel(currentFy())}の任用はありません。`,
@@ -1389,6 +1397,7 @@ function renderAppointments() {
   tbl.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => openAppointForm(find(b.dataset.edit))));
   tbl.querySelectorAll('[data-renew]').forEach((b) => (b.onclick = () => openRenewForm(find(b.dataset.renew))));
   tbl.querySelectorAll('[data-print]').forEach((b) => (b.onclick = () => printConditions(find(b.dataset.print))));
+  tbl.querySelectorAll('[data-retire-row]').forEach((b) => (b.onclick = () => { const a = find(b.dataset.retireRow); openRetireForm(a, { preset: { retireType: 'resign', retireDate: retireDefaultDate(a) } }); }));
   tbl.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
     const a = find(b.dataset.del);
     if (!confirm(`${staffName(a.staffId)} の任用（${a.start}〜${a.end}）を削除しますか？\n記録を残す場合は「編集」から取消にしてください。`)) return;
@@ -2149,8 +2158,26 @@ function renderMeiboPreview(box, ws) {
       }),
       '取り込む職員がいません（C列の区分名が「会計年度任用職員」の行がありません）。')}
     ${res.records.length > 100 ? `<p class="muted">先頭100件を表示しています（全${res.records.length}件）。</p>` : ''}
+    ${rosterAbsentHtml(res.records)}
     <div class="row-actions"><button class="btn-primary" id="btn-import-run"${res.records.length ? '' : ' disabled'}>この内容で取り込む</button></div>`;
   impEl('btn-import-run').onclick = runImport;
+}
+/** 名簿にいない在職中の職員（退職している可能性）：取込前の確認 */
+function rosterPresentIds(records) {
+  return records.map((r) => C.findStaffForMeibo(DATA, r)).filter(Boolean).map((s) => s.id);
+}
+function rosterAbsentHtml(records) {
+  const t = todayISO();
+  const ids = rosterPresentIds(records);
+  const absent = C.rosterAbsent(DATA, ids, t);
+  const full = C.rosterLooksFull(DATA, ids, t);
+  return `<div class="roster-absent${absent.length && full ? ' warn' : ''}">
+    <label class="checkbox-label"><input type="checkbox" id="import-roster-full"${full ? ' checked' : ''}> この名簿は<strong>会計年度任用職員の全員分</strong>（名簿にいない在職中の職員を「退職の確認」の対象にする）</label>
+    ${absent.length
+    ? `<div><strong>名簿にいない在職中の職員：${absent.length}人</strong>（退職者は名簿から消えるため、退職している可能性があります）<br>${absent.map(({ appt, staff }) => `${escapeHtml(staff.name || '')}<small class="muted">（${escapeHtml(appt.dept || '')}）</small>`).join('、')}</div>
+       <div class="muted">取り込んだあと、任用一覧の「名簿にいない職員の確認」で、退職を登録するか、在職中（名簿漏れ）にしてください。${full ? '' : '一部の人だけの名簿のときは、チェックを外して取り込んでください。'}</div>`
+    : '<div class="muted">名簿にいない在職中の職員はいません。</div>'}
+  </div>`;
 }
 /** 人事システムの任用（在職期間）の取込確認 */
 function groupByPerson(records) {
@@ -2531,6 +2558,8 @@ function planImport(kind, records, createStaff, apply = false) {
 function runImport() {
   if (!importState || !importState.result) return;
   const { kind, result } = importState;
+  // 「全員分の名簿」のチェックは、結果を表示すると消えるので先に読む
+  const rosterFull = kind === 'meibo' && !!(impEl('import-roster-full') && impEl('import-roster-full').checked);
   const res = planImport(kind, result.records, kind === 'ninyoIchiran' || impEl('import-create-staff').checked, true);
   saveData();
   initFiscalYearPicker();
@@ -2560,6 +2589,18 @@ function runImport() {
   }
   if (kind === 'nensu') {
     box.innerHTML += `<p class="muted">${C.fyLabel(res.fy)}の年目として取り込み、${C.fyLabel(res.fy)}の任用の年目を${res.changedYears || 0}件更新しました。「年目・任用意向」タブ（画面上部で${C.fyLabel(res.fy)}を選択）で確認できます。</p>`;
+  }
+  if (rosterFull) {
+    const absent = C.applyRosterPresence(DATA, rosterPresentIds(result.records), todayISO());
+    saveData();
+    if (absent.length) {
+      box.innerHTML += `<div class="years-alert"><div class="years-alert-title">名簿にいない在職中の職員が ${absent.length}人 います（退職している可能性）</div>
+        <p>退職していれば「退職を登録」、在職中なら「在職中（名簿漏れ）」を押してください。任用一覧の「名簿にいない職員の確認」からも開けます。</p>
+        <button type="button" class="btn-primary" id="btn-roster-check">名簿にいない職員を確認する</button></div>`;
+      const b = box.querySelector('#btn-roster-check');
+      if (b) b.onclick = () => { closeModalIfOpen(); setTimeout(openRosterMissing); };
+      if (inlineFlow) showToast(`名簿にいない在職中の職員が${absent.length}人います。任用一覧の「名簿にいない職員の確認」で退職を確認してください。`);
+    }
   }
   if (kind === 'meibo') {
     // 初めて使うときは過去の採用者も含まれるため、対象年度以降の採用日に限る（過去の任用は任用一覧の取込で登録）
@@ -3757,12 +3798,13 @@ function renderRetire() {
   );
   document.querySelectorAll('#retire-table [data-retire]').forEach((b) => (b.onclick = () => openRetireForm(DATA.appointments.find((a) => a.id === b.dataset.retire))));
 }
-function openRetireForm(appt) {
+function openRetireForm(appt, opts = {}) {
   const fullEnd = appt.originalEnd || appt.end;
+  const pre = appt.retireType ? {} : (opts.preset || {});
   const values = {
-    retireType: appt.retireType || 'expiry',
-    retireDate: appt.retireDate || fullEnd,
-    retireNote: appt.retireNote || '',
+    retireType: appt.retireType || pre.retireType || 'expiry',
+    retireDate: appt.retireDate || pre.retireDate || fullEnd,
+    retireNote: appt.retireNote || pre.retireNote || '',
   };
   const procHtml = (type) => `<div class="proc-list"><h4>退職手続き（申送事項「退職処理」）</h4>${retireProcsFor(type).map((p) =>
     `<label class="checkbox-label"><input type="checkbox" data-proc="${p.key}"${(appt.retireProcs || {})[p.key] ? ' checked' : ''}> ${escapeHtml(p.label)}</label>`).join('')}</div>`;
@@ -3776,8 +3818,11 @@ function openRetireForm(appt) {
     document.querySelectorAll('[data-proc]').forEach((c) => { procs[c.dataset.proc] = c.checked; });
     if (v.retireDate < fullEnd) { appt.originalEnd = fullEnd; appt.end = v.retireDate; } else { appt.end = fullEnd; delete appt.originalEnd; }
     Object.assign(appt, { retireType: v.retireType, retireDate: v.retireDate, retireNote: v.retireNote, retireProcs: procs });
+    const rst = staffById(appt.staffId);
+    if (rst && rst.rosterMissing) delete rst.rosterMissing;
     saveData();
-    showToast('退職を登録しました。');
+    showToast(`退職を登録しました（${staffName(appt.staffId)}・${C.toWarekiShort(v.retireDate)}）。`);
+    if (opts.onSaved) setTimeout(() => opts.onSaved(appt));
     return undefined;
   }, { wide: true, after: `<div id="proc-area">${procHtml(values.retireType)}</div>
     ${appt.retireType ? '<button type="button" class="btn-danger" id="retire-clear">退職の登録を取り消す</button>' : ''}` });
@@ -3793,6 +3838,73 @@ function openRetireForm(appt) {
     closeModal();
     saveData();
   };
+}
+function closeModalIfOpen() { if (!document.getElementById('modal').classList.contains('hidden')) closeModal(); }
+/** 退職日の既定値：今日（任期の範囲に収める） */
+function retireDefaultDate(appt) {
+  const t = todayISO();
+  const end = appt.originalEnd || appt.end;
+  return t < appt.start ? appt.start : t > end ? end : t;
+}
+/** 名簿にいない在職中の職員の確認：退職を登録するか、在職中（名簿漏れ）にする */
+function openRosterMissing() {
+  const render = () => {
+    const list = C.rosterMissingList(DATA, todayISO());
+    document.getElementById('modal-body').innerHTML = `
+      <p class="hint">最新の職員名簿（人事システム）を全員分取り込んだとき、名簿に載っていなかった在職中の職員です。<strong>退職者は名簿から消える</strong>ため、退職していれば「退職を登録」してください。在職中なのに名簿に載っていなかった人は「在職中（名簿漏れ）」にすると、この一覧から外れます（次に全員分の名簿を取り込んだときに、もう一度確かめます）。</p>
+      ${tableHtml(['氏名', '所属・業務内容', '任期', '名簿にいないと分かった日', ''], list.map(({ staff, appt }) => `<tr>
+        <td>${nameLink(staff.id)}${staff.number ? `<br><small class="muted">${escapeHtml(staff.number)}</small>` : ''}</td>
+        <td>${escapeHtml(appt.dept || '')}<br><small class="muted">${escapeHtml(appt.title || '')}・${C.KUBUN_LABEL[C.kubunOf(appt)]}</small></td>
+        <td>${C.toWarekiShort(appt.start)}〜${C.toWarekiShort(appt.end)}</td>
+        <td>${C.formatDateJa(staff.rosterMissing.at)}${staff.rosterSeenAt ? `<br><small class="muted">前に名簿で確認：${C.toWarekiShort(staff.rosterSeenAt)}</small>` : ''}</td>
+        <td class="actions"><button class="btn-primary btn-small" data-rm-retire="${appt.id}">退職を登録</button> <button class="btn-small" data-rm-ok="${staff.id}">在職中（名簿漏れ）</button></td></tr>`),
+      '名簿にいない在職中の職員はいません。')}
+      <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-rm-close">閉じる</button></div>`;
+    const body = document.getElementById('modal-body');
+    body.querySelectorAll('[data-rm-retire]').forEach((b) => (b.onclick = () => {
+      const a = DATA.appointments.find((x) => x.id === b.dataset.rmRetire);
+      closeModal();
+      setTimeout(() => openRetireForm(a, { preset: { retireType: 'resign', retireDate: retireDefaultDate(a), retireNote: '職員名簿に載っていなかったため確認' }, onSaved: () => openRosterMissing() }));
+    }));
+    body.querySelectorAll('[data-rm-ok]').forEach((b) => (b.onclick = () => {
+      const st = staffById(b.dataset.rmOk);
+      if (st && st.rosterMissing) st.rosterMissing.confirmed = todayISO();
+      saveData();
+      render();
+    }));
+    document.getElementById('btn-rm-close').onclick = closeModal;
+  };
+  openModal('名簿にいない職員の確認（退職の確認）', '', { wide: true });
+  render();
+}
+/** 随時の退職の登録：在職中の職員を探して選ぶ */
+function openRetirePicker() {
+  const t = todayISO();
+  const list = sortByDept(DATA.appointments.filter((a) => a.status !== 'canceled' && a.start && !a.retireType && (C.inServiceAt(DATA, a, t).ok || a.start > t)));
+  openModal('退職を登録', `
+    <p class="hint">退職する職員を選んでください（在職中・採用予定の職員が出ます）。退職日・退職事由を入れると、任期の終了日が退職日になり、一覧・照会・書き出しから外れます。任期満了の退職は「退職・残留」タブでも登録できます。</p>
+    <input type="search" id="retire-pick-q" placeholder="氏名・職員番号・所属で検索" class="retire-pick-q">
+    <div id="retire-pick-list"></div>`, { wide: true });
+  const draw = () => {
+    const q = document.getElementById('retire-pick-q').value.trim().replace(/[\s　]/g, '');
+    const rows = list.filter((a) => { const st = staffById(a.staffId) || {}; return !q || [st.name, st.kana, st.number, a.dept, a.title].some((x) => String(x || '').replace(/[\s　]/g, '').includes(q)); });
+    const box = document.getElementById('retire-pick-list');
+    box.innerHTML = tableHtml(['氏名', '所属・業務内容', '任期', ''], rows.slice(0, 200).map((a) => {
+      const st = staffById(a.staffId) || {};
+      return `<tr><td>${escapeHtml(st.name || '')}${st.number ? `<br><small class="muted">${escapeHtml(st.number)}</small>` : ''}${st.rosterMissing && !st.rosterMissing.confirmed ? '<br><span class="badge warn">名簿にいない</span>' : ''}</td>
+        <td>${escapeHtml(a.dept || '')}<br><small class="muted">${escapeHtml(a.title || '')}・${C.KUBUN_LABEL[C.kubunOf(a)]}</small></td>
+        <td>${C.toWarekiShort(a.start)}〜${C.toWarekiShort(a.end)}${a.start > t ? '<br><small class="muted">採用予定</small>' : ''}</td>
+        <td><button class="btn-primary btn-small" data-pick-retire="${a.id}">退職を登録</button></td></tr>`;
+    }), '該当する職員がいません。');
+    box.querySelectorAll('[data-pick-retire]').forEach((b) => (b.onclick = () => {
+      const a = DATA.appointments.find((x) => x.id === b.dataset.pickRetire);
+      closeModal();
+      setTimeout(() => openRetireForm(a, { preset: { retireType: 'resign', retireDate: retireDefaultDate(a) } }));
+    }));
+  };
+  document.getElementById('retire-pick-q').oninput = draw;
+  draw();
+  document.getElementById('retire-pick-q').focus();
 }
 function exportRetire() {
   const fy = currentFy();
@@ -4329,6 +4441,7 @@ function init() {
   document.getElementById('btn-staff-add').onclick = () => openStaffForm(null);
   document.getElementById('btn-staff-import').onclick = () => openInlineImport('staff');
   document.getElementById('btn-newhire-global').onclick = startNewHire;
+  document.getElementById('btn-retire-global').onclick = openRetirePicker;
   document.getElementById('home-shutoku-done').onchange = renderShutokuList;
   document.getElementById('staff-search').oninput = renderStaff;
 

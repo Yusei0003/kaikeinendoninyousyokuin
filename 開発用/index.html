@@ -41,6 +41,7 @@
   <button class="tab-btn" data-tab="settings">設定・バックアップ</button>
   <button class="tab-btn" data-tab="help">使い方</button>
   </div>
+  <button class="btn-secondary tab-newhire tab-retire" id="btn-retire-global" title="在職中の職員を選んで、退職日・退職事由を登録します（年度途中の退職もいつでも）">退職を登録</button>
   <button class="btn-primary tab-newhire" id="btn-newhire-global" title="①職員の登録（職員名簿の貼り付け・Excel取込）→ ②任用の登録 → ③資格取得手続の状況 の順に進みます">＋ 新規採用を登録</button>
 </nav>
 
@@ -145,6 +146,7 @@
         <button type="button" class="btn-small" id="appoint-asof-today">今日にする</button>
         <small class="muted">状態（在職中・任用予定・任期満了）と下の人数は、この日の時点で数えます。</small>
       </div>
+      <div id="appoint-roster-alert"></div>
       <div id="appoint-summary" class="mini-stats"></div>
       <p class="hint">総務課の「任用一覧」と同じ項目で管理します。任期は採用の日の属する会計年度の末日まで（【国】地方公務員法第22条の2）。登録時に、勤務時間・給料/報酬額（算定式）・支給日・期末手当・社会保険・雇保/退手・再度の任用の回数を市マニュアルに照らして自動で点検します。「任用一覧（様式）で書き出す」で同じ列構成のExcelを作れます。</p>
       <div id="appoint-table"></div>

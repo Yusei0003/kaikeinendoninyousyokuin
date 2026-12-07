@@ -1311,3 +1311,32 @@ test('基準日に在職していない人（退職済み・採用前）は照�
   assert.deepStrictEqual([rec.s1, rec.s2, rec.s4, rec.s5], [true, false, false, false]);
   assert.ok(plan.find((p) => p.staffId === 's4').reasons.some((r) => /年度途中で退職/.test(r)));
 });
+
+test('職員名簿にいない在職中の職員を退職の確認対象にする', () => {
+  const d = baseData();
+  d.staff.push({ id: 's2', name: '残る 太郎' }, { id: 's3', name: '消えた 花子' }, { id: 's4', name: '退職済み 次郎' });
+  const full = (over) => appt({ type: 'full', payType: 'monthly', weeklyHours: 38.75, yearInService: 1, ...over });
+  const a3 = full({ staffId: 's3' });
+  d.appointments.push(full({ staffId: 's1' }), full({ staffId: 's2' }), a3, full({ staffId: 's4', end: '2026-09-30' }));
+  const t = '2026-12-07';
+  // 名簿に s1・s2 だけ：在職中で名簿にいないのは s3（任期が終わった s4 は対象外）
+  assert.deepStrictEqual(C.rosterAbsent(d, ['s1', 's2'], t).map((x) => x.staff.id), ['s3']);
+  assert.strictEqual(C.rosterLooksFull(d, ['s1', 's2'], t), true); // 在職3人中2人が載っている
+  assert.strictEqual(C.rosterLooksFull(d, ['s1'], t), false); // 一部の人だけの名簿
+  C.applyRosterPresence(d, ['s1', 's2'], t);
+  assert.deepStrictEqual(d.staff.find((s) => s.id === 's3').rosterMissing, { at: t });
+  assert.strictEqual(d.staff.find((s) => s.id === 's1').rosterSeenAt, t);
+  assert.deepStrictEqual(C.rosterMissingList(d, t).map((x) => x.staff.id), ['s3']);
+  assert.ok(C.validateAppointment(a3, d, d.settings).some((i) => /最新の職員名簿（R8\.12\.7に取込）に載っていません/.test(i.msg)));
+  // 「在職中（名簿漏れ）」にすれば一覧から外れる。次に全員分の名簿でまたいなければ、もう一度対象
+  d.staff.find((s) => s.id === 's3').rosterMissing.confirmed = t;
+  assert.strictEqual(C.rosterMissingList(d, t).length, 0);
+  C.applyRosterPresence(d, ['s1', 's2'], '2027-01-10');
+  assert.deepStrictEqual(C.rosterMissingList(d, '2027-01-10').map((x) => x.staff.id), ['s3']);
+  // 退職を登録すれば外れる
+  Object.assign(a3, { retireType: 'resign', retireDate: '2026-11-30', end: '2026-11-30', originalEnd: '2027-03-31' });
+  assert.strictEqual(C.rosterMissingList(d, '2027-01-10').length, 0);
+  // 名簿に戻ってきたら印を外す
+  C.applyRosterPresence(d, ['s1', 's2', 's3'], '2027-02-01');
+  assert.strictEqual(d.staff.find((s) => s.id === 's3').rosterMissing, undefined);
+});
