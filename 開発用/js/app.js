@@ -102,6 +102,89 @@ function tableHtml(headers, rowsHtml, emptyText) {
 }
 
 /* ------------------------------------------------------------
+ * 表の並べ替え（見出しを押すと昇順 → もう一度で降順 → もう一度で元の並び）
+ * 職員台帳・任用一覧・年目・任用意向で使う。並べ方は表ごとに覚え、描き直しても保つ（この端末だけ）。
+ * ------------------------------------------------------------ */
+const SORT_KEY = 'kaikei_ninyo_sort_v1';
+const sortState = (() => { try { return JSON.parse(localStorage.getItem(SORT_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+function saveSortState() { try { localStorage.setItem(SORT_KEY, JSON.stringify(sortState)); } catch (e) { /* 保存できなくても並べ替えはできる */ } }
+const ERA_BASE = { M: 1867, T: 1911, S: 1925, H: 1988, R: 2018 };
+/** セルの並べ替えの値：data-sort があればそれ、プルダウンは選んでいる項目、ほかはボタンを除いた文字 */
+function sortValueOf(td) {
+  if (!td) return null;
+  let t;
+  if (td.dataset.sort != null) t = td.dataset.sort;
+  else {
+    const sel = td.querySelector('select');
+    if (sel) t = sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : sel.value;
+    else {
+      const c = td.cloneNode(true);
+      c.querySelectorAll('button, details').forEach((x) => x.remove());
+      t = c.textContent;
+    }
+  }
+  t = String(t).replace(/\s+/g, ' ').trim();
+  if (!t || /^[-—－ー]$/.test(t) || t === '未入力') return null;
+  // 和暦の日付・年度（R8.4.1、R10.4）
+  const w = t.match(/^([MTSHR])(\d{1,2})\.(\d{1,2})(?:\.(\d{1,2}))?/);
+  if (w) return (ERA_BASE[w[1]] + Number(w[2])) * 10000 + Number(w[3]) * 100 + Number(w[4] || 0);
+  if (/^初年/.test(t)) return 0;
+  const n = t.replace(/,/g, '').match(/^-?\d+(\.\d+)?/);
+  if (n) return Number(n[0]);
+  return t;
+}
+/** 見出しの名前（年度の数字は除く。年度を切り替えても同じ列とみなす） */
+const sortLabel = (th) => th.textContent.trim().replace(/[RH]?\d+/g, '');
+function compareSortValues(x, y) {
+  if (typeof x === 'number' && typeof y === 'number') return x - y;
+  if (typeof x === 'number') return -1; // 数字は文字より前
+  if (typeof y === 'number') return 1;
+  return String(x).localeCompare(String(y), 'ja', { numeric: true });
+}
+/** 表の見出しを押して並べ替えられるようにする（表を描いた後に呼ぶ） */
+function enableSort(box, key) {
+  const table = box && box.querySelector('table');
+  if (!table) return;
+  const ths = [...table.querySelectorAll('thead th')];
+  const tbody = table.tBodies[0];
+  const original = [...tbody.rows];
+  const apply = () => {
+    const st = sortState[key];
+    ths.forEach((th, i) => {
+      th.classList.toggle('sort-asc', !!st && st.col === i && st.dir === 'asc');
+      th.classList.toggle('sort-desc', !!st && st.col === i && st.dir === 'desc');
+    });
+    if (!st || st.col >= ths.length || !ths[st.col].classList.contains('sortable')) { original.forEach((tr) => tbody.appendChild(tr)); return; }
+    const sign = st.dir === 'desc' ? -1 : 1;
+    const rows = original.map((tr, i) => ({ tr, i, v: sortValueOf(tr.cells[st.col]) }));
+    rows.sort((a, b) => {
+      // 空欄は昇順・降順とも一番下
+      if (a.v == null || b.v == null) return (a.v == null) - (b.v == null) || a.i - b.i;
+      return sign * compareSortValues(a.v, b.v) || a.i - b.i;
+    });
+    rows.forEach((r) => tbody.appendChild(r.tr));
+  };
+  ths.forEach((th, i) => {
+    if (!th.textContent.trim()) return; // 操作ボタンの列は並べ替えない
+    th.classList.add('sortable');
+    th.title = '押すと昇順、もう一度押すと降順、もう一度押すと元の並びに戻ります';
+    th.onclick = (e) => {
+      if (e.target.closest('select, input, button, a')) return;
+      const st = sortState[key];
+      if (!st || st.col !== i) sortState[key] = { col: i, dir: 'asc', label: sortLabel(th) };
+      else if (st.dir === 'asc') sortState[key] = { col: i, dir: 'desc', label: sortLabel(th) };
+      else delete sortState[key];
+      saveSortState();
+      apply();
+    };
+  });
+  // 列が入れ替わった（見出しが違う）ときは並べ替えを解除する
+  const st = sortState[key];
+  if (st && (!ths[st.col] || (st.label && sortLabel(ths[st.col]) !== st.label))) { delete sortState[key]; saveSortState(); }
+  apply();
+}
+
+/* ------------------------------------------------------------
  * モーダル・汎用フォーム
  * ------------------------------------------------------------ */
 let inlineFlow = false; // 新規採用の流れ（①職員の登録）から開いた取込画面か
@@ -574,7 +657,7 @@ function renderStaff() {
       const last = appts[appts.length - 1];
       const sy = last ? C.continuousServiceYears(DATA, last) : null;
       const dash = '<span class="muted">—</span>';
-      return `<tr><td>${escapeHtml(s.number)}</td><td>${nameLink(s.id)}</td><td>${escapeHtml(s.kana)}</td>
+      return `<tr><td>${escapeHtml(s.number)}</td><td data-sort="${escapeHtml(s.kana || s.name)}">${nameLink(s.id)}</td><td>${escapeHtml(s.kana)}</td>
         <td>${GENDER_LABEL[s.gender || ''] || dash}</td><td>${s.birth ? C.toWarekiShort(s.birth) : dash}</td><td>${s.hireDate ? C.toWarekiShort(s.hireDate) : dash}</td>
         <td>${fa ? `${escapeHtml(fa.dept)} ${escapeHtml(fa.title)}` : '<span class="muted">—</span>'}</td>
         <td>${(() => { const f = [s.hireDate, appts.length ? appts[0].start : ''].filter((x) => C.parseISO(x)).sort()[0]; return f ? C.toWarekiShort(f) : '<span class="muted">—</span>'; })()}</td>
@@ -586,6 +669,7 @@ function renderStaff() {
     DATA.staff.length ? '該当する職員がいません。' : '職員が登録されていません。「職員を追加」または「Excel取込」から登録してください。',
   );
   const tbl = document.getElementById('staff-table');
+  enableSort(tbl, 'staff');
   tbl.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => openStaffForm(staffById(b.dataset.edit))));
   tbl.querySelectorAll('[data-detail]').forEach((b) => (b.onclick = () => openStaffDetail(b.dataset.detail)));
   tbl.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
@@ -1371,7 +1455,7 @@ function renderAppointments() {
       <td>${serviceCell(a)}</td>
       <td>${escapeHtml(s.number)}</td>
       <td>${C.KUBUN_LABEL[C.kubunOf(a)]}</td>
-      <td>${nameLink(a.staffId)}${s.kana ? `<br><small class="muted">${escapeHtml(s.kana)}</small>` : ''}</td>
+      <td data-sort="${escapeHtml(s.kana || s.name || '')}">${nameLink(a.staffId)}${s.kana ? `<br><small class="muted">${escapeHtml(s.kana)}</small>` : ''}</td>
       <td>${escapeHtml(a.dept)}${a.workplace && a.workplace !== a.dept ? `<br><small>${escapeHtml(a.workplace)}</small>` : ''}</td>
       <td>${escapeHtml(a.title)}</td>
       <td class="kamoku-cell">${kamokuCell(a)}</td>
@@ -1393,6 +1477,7 @@ function renderAppointments() {
     `${C.fyLabel(currentFy())}の任用はありません。`,
   );
   const tbl = document.getElementById('appoint-table');
+  enableSort(tbl, 'appoint');
   const find = (id) => DATA.appointments.find((a) => a.id === id);
   tbl.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => openAppointForm(find(b.dataset.edit))));
   tbl.querySelectorAll('[data-renew]').forEach((b) => (b.onclick = () => openRenewForm(find(b.dataset.renew))));
@@ -3396,7 +3481,7 @@ function renderIntent() {
   document.getElementById('intent-table').innerHTML = tableHtml(
     ['氏名', '所属・業務内容', '3年周期', '公募年度', '勤続', '人事評価', '再度の任用の可否', '本人の希望・退職の意向', `${fyShort(fy + 1)}年度の見込み`],
     rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}">
-      <td>${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}<br><small class="muted">${escapeHtml(a.title)}・${C.KUBUN_LABEL[C.kubunOf(a)]}</small></td>
+      <td data-sort="${escapeHtml((staffById(a.staffId) || {}).kana || staffName(a.staffId))}">${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}<br><small class="muted">${escapeHtml(a.title)}・${C.KUBUN_LABEL[C.kubunOf(a)]}</small></td>
       <td>${cycleYearSelect(a.staffId, fy, year)}${cycleYearNote(a.staffId, fy, ev, year)}</td>
       <td>${pfy === fy + 1 ? `<span class="badge warn">${fyShort(pfy)}.4 公募</span>` : pfy ? `${fyShort(pfy)}.4` : '-'}</td>
       <td>${serviceCell(a)}</td>
@@ -3407,6 +3492,7 @@ function renderIntent() {
     all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。`,
   );
   const box = document.getElementById('intent-table');
+  enableSort(box, 'intent');
   box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, s.dataset.key === 'wish' ? { wish: s.value, wishSource: { via: '手入力', at: new Date().toISOString() } } : { [s.dataset.key]: s.value })));
   box.querySelectorAll('[data-cycle-staff]').forEach((sel) => (sel.onchange = () => {
     const sid = sel.dataset.cycleStaff;

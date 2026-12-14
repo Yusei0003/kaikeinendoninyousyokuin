@@ -787,3 +787,11 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
 .reply-files { margin: 6px 0 10px; }
 .reply-files summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .reply-reason { margin-top: 3px; color: var(--muted); line-height: 1.5; }
+
+/* 表の並べ替え（見出しを押す） */
+th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sortable:hover { background: #eef2f7; }
+th.sortable::after { content: '⇅'; margin-left: 4px; color: #b6bec9; font-size: 11px; }
+th.sortable.sort-asc::after { content: '▲'; color: var(--primary); }
+th.sortable.sort-desc::after { content: '▼'; color: var(--primary); }
+th.sort-asc, th.sort-desc { background: #e8f0fe; }
