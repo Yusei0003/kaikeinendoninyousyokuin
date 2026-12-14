@@ -775,3 +775,15 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
 .roster-alert { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .tab-retire { box-shadow: none; }
 .retire-pick-q { width: 100%; max-width: 420px; font-size: 14px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
+
+/* 照会の回答の取込 */
+.reply-drop { border: 2px dashed var(--border); border-radius: 10px; padding: 14px 16px; margin: 8px 0 12px; text-align: center; background: var(--surface-2, #f7f9fc); line-height: 1.8; }
+.reply-drop.over { border-color: var(--primary); background: #eaf2ff; }
+.reply-drop .row-actions.center { justify-content: center; }
+.reply-choice { max-width: 230px; }
+.reply-choice.chosen-file { background: #fff6d6; }
+.wish-source { margin-top: 3px; display: flex; flex-direction: column; gap: 1px; }
+.wish-note { color: #8a5a00; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-files { margin: 6px 0 10px; }
+.reply-files summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.reply-reason { margin-top: 3px; color: var(--muted); line-height: 1.5; }

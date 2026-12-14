@@ -3047,6 +3047,120 @@
     return { files, rows, depts, excluded, zipName: `再度の任用の希望_照会_${fyLabel(fy)}_${stamp}.zip` };
   }
 
+  /* ------------------------------------------------------------
+   * 照会の回答（各課から戻ってきた照会一覧）の取込
+   * 見出しの名前で列を探す（列の並び・行の並べ替え・行の追加があっても読める）。
+   * ------------------------------------------------------------ */
+  const SHOKAI_REPLY_COLUMNS = [
+    ['number', '職員番号', (h) => h === '職員番号' || h === '番号'],
+    ['name', '氏名', (h) => h === '氏名'],
+    ['dept', '所属名', (h) => h === '所属名' || h === '所属'],
+    ['title', '職名', (h) => h === '職名'],
+    ['wish', '再任用の希望の有無', (h) => h.includes('希望') && (h.includes('有無') || h.includes('再任用') || h.includes('再度の任用'))],
+    ['note', '備考', (h) => h === '備考'],
+  ];
+  /** 照会の回答のシート1枚を読む。見出しがなければ null（「所属別人数」のシートなど） */
+  function parseShokaiReply(rows) {
+    let headerRow = -1;
+    const map = {};
+    for (let r = 0; r < Math.min(rows.length, 10); r++) {
+      const hs = (rows[r] || []).map((h) => String(h == null ? '' : h).normalize('NFKC').replace(/\s/g, ''));
+      if (!hs.includes('氏名') || !hs.some((h) => SHOKAI_REPLY_COLUMNS[4][2](h))) continue;
+      headerRow = r;
+      hs.forEach((h, i) => {
+        const hit = SHOKAI_REPLY_COLUMNS.find(([f, , t]) => map[f] === undefined && h && t(h));
+        if (hit) map[hit[0]] = i;
+      });
+      break;
+    }
+    if (headerRow < 0) return null;
+    const get = (row, f) => (map[f] === undefined ? '' : cellText(row[map[f]]));
+    const records = [];
+    for (let r = headerRow + 1; r < rows.length; r++) {
+      const row = rows[r] || [];
+      const name = get(row, 'name');
+      const number = get(row, 'number');
+      if (!name && !number) continue;
+      const w = parseWish(get(row, 'wish'));
+      records.push({ _row: r + 1, number, name, dept: get(row, 'dept'), title: get(row, 'title'), wish: w.value, wishRaw: w.raw, unreadable: !!(w.raw && !w.value), note: get(row, 'note') });
+    }
+    return { headerRow, records };
+  }
+  /**
+   * 回答ファイル（複数）をまとめて、職員ごとの取込の見込みを作る。
+   * files: [{ name, records }]（records は parseShokaiReply の結果。1ファイルに複数シートがあればつなげて渡す）
+   * 同じ職員が複数のファイル（全体と各課など）にあれば、記入のある回答を使う。回答が食い違えば「食い違い」。
+   * 戻り値：{ entries, missing, fy }
+   *   entries[].status：apply（取り込む）・same（登録済みと同じ）・differs（登録済みと違う）・conflict（ファイルどうしで食い違い）
+   *                     blank（空欄）・unreadable（読めない）・notFound（台帳にいない）・noAppt（その年度の対象の任用がない）
+   *   missing：照会の対象（未回答）のうち、どのファイルにも回答がない職員（所属ごとの催促用）
+   */
+  function planShokaiReplies(data, fy, files, settings, asOf) {
+    const byKey = new Map();
+    const fyAppts = latestAppointmentsOfFy(data, fy);
+    for (const f of files) {
+      for (const r of f.records || []) {
+        const st = findStaffForMeibo(data, r);
+        const key = st ? st.id : `?${r.number}|${String(r.name).replace(/[\s　]/g, '')}`;
+        if (!byKey.has(key)) byKey.set(key, { key, staffId: st ? st.id : '', name: st ? st.name : r.name, number: st ? st.number || r.number : r.number, dept: r.dept, answers: [] });
+        const e = byKey.get(key);
+        e.answers.push({ file: f.name, row: r._row, wish: r.wish, wishRaw: r.wishRaw, unreadable: r.unreadable, note: r.note, dept: r.dept });
+        if (!e.dept && r.dept) e.dept = r.dept;
+      }
+    }
+    const entries = [];
+    for (const e of byKey.values()) {
+      const filled = e.answers.filter((x) => x.wish);
+      const values = [...new Set(filled.map((x) => x.wish))];
+      const notes = [...new Set(e.answers.map((x) => x.note).filter(Boolean))];
+      const appt = e.staffId ? fyAppts.find((a) => a.staffId === e.staffId) : null;
+      const ev = e.staffId ? evaluationFor(data, e.staffId, fy) : null;
+      const current = (ev && ev.wish) || '';
+      const out = { ...e, appt, current, wish: values.length === 1 ? values[0] : '', values, note: notes.join('／'), file: (filled[0] || e.answers[0]).file };
+      if (appt && !out.dept) out.dept = appt.dept;
+      if (appt) out.dept = appt.dept || out.dept;
+      if (!e.staffId) out.status = 'notFound';
+      else if (!appt || !isIntentTarget(appt)) out.status = 'noAppt';
+      else if (values.length > 1) out.status = 'conflict';
+      else if (!values.length) out.status = e.answers.some((x) => x.unreadable) ? 'unreadable' : 'blank';
+      else if (!current) out.status = 'apply';
+      else if (current === out.wish) out.status = 'same';
+      else out.status = 'differs';
+      out.retireWord = /退職|辞職|辞退|やめ|辞め/.test(out.note);
+      entries.push(out);
+    }
+    const answered = new Set(entries.filter((x) => x.wish || x.values.length).map((x) => x.staffId));
+    const missing = shokaiTargets(data, fy, settings, asOf).targets.filter((a) => !answered.has(a.staffId));
+    return { entries, missing, fy };
+  }
+  /**
+   * 回答を取り込む。choices[staffId]：differs は 'reply'（回答に合わせる・既定）か 'keep'、conflict は 'yes'/'no'（選ばなければ取り込まない）
+   * 本人の希望（wish）と、どこから入れたか（wishSource）・備考（wishNote）を記録する。戻り値：取り込んだ人数など
+   */
+  function applyShokaiReplies(data, fy, entries, choices, atISO) {
+    const at = atISO || new Date().toISOString();
+    const out = { applied: 0, yes: 0, no: 0, skipped: 0 };
+    for (const e of entries) {
+      const ch = (choices || {})[e.staffId];
+      let wish = '';
+      if (e.status === 'apply') wish = e.wish;
+      else if (e.status === 'differs') wish = ch === 'keep' ? '' : e.wish;
+      else if (e.status === 'conflict') wish = ch === 'yes' || ch === 'no' ? ch : '';
+      if (!wish) { if (['differs', 'conflict'].includes(e.status)) out.skipped += 1; continue; }
+      let ev = evaluationFor(data, e.staffId, fy);
+      if (!ev) {
+        ev = { id: uid('ev'), staffId: e.staffId, fiscalYear: fy, items: {}, overall: '', recommend: '', wish: '', evaluator: '', evaluatedAt: '', comment: '' };
+        data.evaluations.push(ev);
+      }
+      ev.wish = wish;
+      ev.wishSource = { via: '照会の回答', file: e.file, at, before: e.current || '' };
+      if (e.note) ev.wishNote = e.note; else delete ev.wishNote;
+      out.applied += 1;
+      out[wish] += 1;
+    }
+    return out;
+  }
+
   // ---- 書式付きの xlsx を作る（SheetJS の無料版は書式を書けないため、XML を直接組み立てる）----
   function xmlEsc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -3238,7 +3352,7 @@
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, parseShokaiReply, planShokaiReplies, applyShokaiReplies, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,

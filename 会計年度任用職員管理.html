@@ -789,6 +789,18 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
 .tab-retire { box-shadow: none; }
 .retire-pick-q { width: 100%; max-width: 420px; font-size: 14px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
 
+/* 照会の回答の取込 */
+.reply-drop { border: 2px dashed var(--border); border-radius: 10px; padding: 14px 16px; margin: 8px 0 12px; text-align: center; background: var(--surface-2, #f7f9fc); line-height: 1.8; }
+.reply-drop.over { border-color: var(--primary); background: #eaf2ff; }
+.reply-drop .row-actions.center { justify-content: center; }
+.reply-choice { max-width: 230px; }
+.reply-choice.chosen-file { background: #fff6d6; }
+.wish-source { margin-top: 3px; display: flex; flex-direction: column; gap: 1px; }
+.wish-note { color: #8a5a00; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-files { margin: 6px 0 10px; }
+.reply-files summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.reply-reason { margin-top: 3px; color: var(--muted); line-height: 1.5; }
+
 </style>
 </head>
 <body>
@@ -951,6 +963,7 @@ table.bulk-hire input.bulk-hours { max-width: 72px; }
           </select>
           <button class="btn-primary" id="btn-intent-import">人事評価の一覧を取り込む</button>
           <button class="btn-secondary" id="btn-intent-shokai">未回答者の照会一覧</button>
+          <button class="btn-secondary" id="btn-intent-reply">照会の回答を取り込む</button>
           <button class="btn-secondary" id="btn-intent-export">Excelに書き出す</button>
         </div>
       </div>
@@ -4326,6 +4339,120 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return { files, rows, depts, excluded, zipName: `再度の任用の希望_照会_${fyLabel(fy)}_${stamp}.zip` };
   }
 
+  /* ------------------------------------------------------------
+   * 照会の回答（各課から戻ってきた照会一覧）の取込
+   * 見出しの名前で列を探す（列の並び・行の並べ替え・行の追加があっても読める）。
+   * ------------------------------------------------------------ */
+  const SHOKAI_REPLY_COLUMNS = [
+    ['number', '職員番号', (h) => h === '職員番号' || h === '番号'],
+    ['name', '氏名', (h) => h === '氏名'],
+    ['dept', '所属名', (h) => h === '所属名' || h === '所属'],
+    ['title', '職名', (h) => h === '職名'],
+    ['wish', '再任用の希望の有無', (h) => h.includes('希望') && (h.includes('有無') || h.includes('再任用') || h.includes('再度の任用'))],
+    ['note', '備考', (h) => h === '備考'],
+  ];
+  /** 照会の回答のシート1枚を読む。見出しがなければ null（「所属別人数」のシートなど） */
+  function parseShokaiReply(rows) {
+    let headerRow = -1;
+    const map = {};
+    for (let r = 0; r < Math.min(rows.length, 10); r++) {
+      const hs = (rows[r] || []).map((h) => String(h == null ? '' : h).normalize('NFKC').replace(/\s/g, ''));
+      if (!hs.includes('氏名') || !hs.some((h) => SHOKAI_REPLY_COLUMNS[4][2](h))) continue;
+      headerRow = r;
+      hs.forEach((h, i) => {
+        const hit = SHOKAI_REPLY_COLUMNS.find(([f, , t]) => map[f] === undefined && h && t(h));
+        if (hit) map[hit[0]] = i;
+      });
+      break;
+    }
+    if (headerRow < 0) return null;
+    const get = (row, f) => (map[f] === undefined ? '' : cellText(row[map[f]]));
+    const records = [];
+    for (let r = headerRow + 1; r < rows.length; r++) {
+      const row = rows[r] || [];
+      const name = get(row, 'name');
+      const number = get(row, 'number');
+      if (!name && !number) continue;
+      const w = parseWish(get(row, 'wish'));
+      records.push({ _row: r + 1, number, name, dept: get(row, 'dept'), title: get(row, 'title'), wish: w.value, wishRaw: w.raw, unreadable: !!(w.raw && !w.value), note: get(row, 'note') });
+    }
+    return { headerRow, records };
+  }
+  /**
+   * 回答ファイル（複数）をまとめて、職員ごとの取込の見込みを作る。
+   * files: [{ name, records }]（records は parseShokaiReply の結果。1ファイルに複数シートがあればつなげて渡す）
+   * 同じ職員が複数のファイル（全体と各課など）にあれば、記入のある回答を使う。回答が食い違えば「食い違い」。
+   * 戻り値：{ entries, missing, fy }
+   *   entries[].status：apply（取り込む）・same（登録済みと同じ）・differs（登録済みと違う）・conflict（ファイルどうしで食い違い）
+   *                     blank（空欄）・unreadable（読めない）・notFound（台帳にいない）・noAppt（その年度の対象の任用がない）
+   *   missing：照会の対象（未回答）のうち、どのファイルにも回答がない職員（所属ごとの催促用）
+   */
+  function planShokaiReplies(data, fy, files, settings, asOf) {
+    const byKey = new Map();
+    const fyAppts = latestAppointmentsOfFy(data, fy);
+    for (const f of files) {
+      for (const r of f.records || []) {
+        const st = findStaffForMeibo(data, r);
+        const key = st ? st.id : `?${r.number}|${String(r.name).replace(/[\s　]/g, '')}`;
+        if (!byKey.has(key)) byKey.set(key, { key, staffId: st ? st.id : '', name: st ? st.name : r.name, number: st ? st.number || r.number : r.number, dept: r.dept, answers: [] });
+        const e = byKey.get(key);
+        e.answers.push({ file: f.name, row: r._row, wish: r.wish, wishRaw: r.wishRaw, unreadable: r.unreadable, note: r.note, dept: r.dept });
+        if (!e.dept && r.dept) e.dept = r.dept;
+      }
+    }
+    const entries = [];
+    for (const e of byKey.values()) {
+      const filled = e.answers.filter((x) => x.wish);
+      const values = [...new Set(filled.map((x) => x.wish))];
+      const notes = [...new Set(e.answers.map((x) => x.note).filter(Boolean))];
+      const appt = e.staffId ? fyAppts.find((a) => a.staffId === e.staffId) : null;
+      const ev = e.staffId ? evaluationFor(data, e.staffId, fy) : null;
+      const current = (ev && ev.wish) || '';
+      const out = { ...e, appt, current, wish: values.length === 1 ? values[0] : '', values, note: notes.join('／'), file: (filled[0] || e.answers[0]).file };
+      if (appt && !out.dept) out.dept = appt.dept;
+      if (appt) out.dept = appt.dept || out.dept;
+      if (!e.staffId) out.status = 'notFound';
+      else if (!appt || !isIntentTarget(appt)) out.status = 'noAppt';
+      else if (values.length > 1) out.status = 'conflict';
+      else if (!values.length) out.status = e.answers.some((x) => x.unreadable) ? 'unreadable' : 'blank';
+      else if (!current) out.status = 'apply';
+      else if (current === out.wish) out.status = 'same';
+      else out.status = 'differs';
+      out.retireWord = /退職|辞職|辞退|やめ|辞め/.test(out.note);
+      entries.push(out);
+    }
+    const answered = new Set(entries.filter((x) => x.wish || x.values.length).map((x) => x.staffId));
+    const missing = shokaiTargets(data, fy, settings, asOf).targets.filter((a) => !answered.has(a.staffId));
+    return { entries, missing, fy };
+  }
+  /**
+   * 回答を取り込む。choices[staffId]：differs は 'reply'（回答に合わせる・既定）か 'keep'、conflict は 'yes'/'no'（選ばなければ取り込まない）
+   * 本人の希望（wish）と、どこから入れたか（wishSource）・備考（wishNote）を記録する。戻り値：取り込んだ人数など
+   */
+  function applyShokaiReplies(data, fy, entries, choices, atISO) {
+    const at = atISO || new Date().toISOString();
+    const out = { applied: 0, yes: 0, no: 0, skipped: 0 };
+    for (const e of entries) {
+      const ch = (choices || {})[e.staffId];
+      let wish = '';
+      if (e.status === 'apply') wish = e.wish;
+      else if (e.status === 'differs') wish = ch === 'keep' ? '' : e.wish;
+      else if (e.status === 'conflict') wish = ch === 'yes' || ch === 'no' ? ch : '';
+      if (!wish) { if (['differs', 'conflict'].includes(e.status)) out.skipped += 1; continue; }
+      let ev = evaluationFor(data, e.staffId, fy);
+      if (!ev) {
+        ev = { id: uid('ev'), staffId: e.staffId, fiscalYear: fy, items: {}, overall: '', recommend: '', wish: '', evaluator: '', evaluatedAt: '', comment: '' };
+        data.evaluations.push(ev);
+      }
+      ev.wish = wish;
+      ev.wishSource = { via: '照会の回答', file: e.file, at, before: e.current || '' };
+      if (e.note) ev.wishNote = e.note; else delete ev.wishNote;
+      out.applied += 1;
+      out[wish] += 1;
+    }
+    return out;
+  }
+
   // ---- 書式付きの xlsx を作る（SheetJS の無料版は書式を書けないため、XML を直接組み立てる）----
   function xmlEsc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -4517,7 +4644,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, parseShokaiReply, planShokaiReplies, applyShokaiReplies, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,
@@ -6543,7 +6670,8 @@ function setImportKind(k) {
   if (sel.querySelector(`option[value="${k}"]`)) sel.value = k;
   else if (importState) importState.otherKind = k;
 }
-const IMPORT_KIND_PLACE = { meibo: '職員台帳タブの「職員名簿を取り込む」', staff: '職員台帳タブの「職員名簿を取り込む」', ninyoIchiran: '任用一覧タブの「任用を取り込む」', jinjiNinyo: '任用一覧タブの「任用を取り込む」', appointments: '任用一覧タブの「任用を取り込む」' };
+const OTHER_KIND_LABEL = { shokaiReply: '照会の回答（再任用の希望の有無）' };
+const IMPORT_KIND_PLACE = { shokaiReply: '「年目・任用意向」タブの「照会の回答を取り込む」', meibo: '職員台帳タブの「職員名簿を取り込む」', staff: '職員台帳タブの「職員名簿を取り込む」', ninyoIchiran: '任用一覧タブの「任用を取り込む」', jinjiNinyo: '任用一覧タブの「任用を取り込む」', appointments: '任用一覧タブの「任用を取り込む」' };
 
 function readWorkbook(file) {
   return new Promise((resolve, reject) => {
@@ -6585,6 +6713,12 @@ async function onImportFile() {
       loadImportWorkbook(wb, file.name, delimiter);
     } else {
       loadImportWorkbook(await readWorkbook(file), file.name, '');
+      // 照会の回答なら、回答の取込画面にこのファイルを渡して開けるようにする
+      if (importState && importState.otherKind === 'shokaiReply') {
+        impEl('import-preview').innerHTML = `<p class="error-text">このファイルは「照会の回答（再任用の希望の有無）」のようです。</p>
+          <div class="row-actions"><button type="button" class="btn-primary" id="btn-open-reply">照会の回答の取込で開く</button></div>`;
+        impEl('btn-open-reply').onclick = () => openShokaiReplyImport([file]);
+      }
     }
   } catch (e) {
     importState = null;
@@ -6616,6 +6750,7 @@ function loadImportWorkbook(wb, fileName, delimiter) {
   else if (has('款項目コード') || has('款項目表示')) setImportKind('kamoku');
   else if (has('氏名') && has('区分名') && has('採用日')) setImportKind('meibo');
   else if (has('氏名') && has('開始日') && has('終了日')) setImportKind('jinjiNinyo');
+  else if (has('氏名') && head.some((r) => r.some((c) => c.includes('希望の有無')))) setImportKind('shokaiReply');
   else if (has('氏名') && (has('再度の任用の希望') || has('退職の意向') || (has('評価') && has('総合評価')))) setImportKind('hyoka');
   else if (has('氏名') && head.some((r) => r.some((c) => c.includes('任用年数')))) setImportKind('nensu');
   else if (has('氏名') && has('任用期間')) setImportKind('ninyoIchiran');
@@ -6623,7 +6758,7 @@ function loadImportWorkbook(wb, fileName, delimiter) {
   else renderImportPreview();
   if (importState.otherKind) {
     const label = document.querySelector(`#panel-import #import-kind option[value="${importState.otherKind}"]`);
-    impEl('import-preview').insertAdjacentHTML('afterbegin', `<p class="error-text">このファイルは「${escapeHtml(label ? label.textContent : importState.otherKind)}」のようです。${escapeHtml(IMPORT_KIND_PLACE[importState.otherKind] || '「Excel取込」タブ')}から取り込んでください。</p>`);
+    impEl('import-preview').insertAdjacentHTML('afterbegin', `<p class="error-text">このファイルは「${escapeHtml(label ? label.textContent : OTHER_KIND_LABEL[importState.otherKind] || importState.otherKind)}」のようです。${escapeHtml(IMPORT_KIND_PLACE[importState.otherKind] || '「Excel取込」タブ')}から取り込んでください。</p>`);
   }
 }
 function renderImportPreview() {
@@ -7942,12 +8077,12 @@ function renderIntent() {
       <td>${serviceCell(a)}</td>
       <td>${C.hasGrades(ev) ? `<strong>${escapeHtml(ev.overall || '—')}</strong> ` : '<span class="muted">未入力</span> '}<button class="btn-small" data-eval-open="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button></td>
       <td>${eligCell(a)}</td>
-      <td>${sel(a.staffId, 'wish', ev && ev.wish, { '': '未回答', yes: '希望する', no: '希望しない' }).replace('class="result-select intent-select', `class="result-select intent-select ${wishClass(ev && ev.wish)}`)}${ev && ev.retireIntent ? `<div class="retire-flag"><span class="badge warn">退職の意向あり</span>${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `<small class="retire-text" title="${escapeHtml(ev.retireText)}">${escapeHtml(ev.retireText)}</small>` : ''}</div>` : ev && ev.retiredMark ? '<div class="retire-flag"><span class="badge warn" title="人事評価の一覧の評価欄が「退職」">評価「退職」</span></div>' : ''}</td>
+      <td>${sel(a.staffId, 'wish', ev && ev.wish, { '': '未回答', yes: '希望する', no: '希望しない' }).replace('class="result-select intent-select', `class="result-select intent-select ${wishClass(ev && ev.wish)}`)}${wishSourceHtml(ev)}${ev && ev.retireIntent ? `<div class="retire-flag"><span class="badge warn">退職の意向あり</span>${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `<small class="retire-text" title="${escapeHtml(ev.retireText)}">${escapeHtml(ev.retireText)}</small>` : ''}</div>` : ev && ev.retiredMark ? '<div class="retire-flag"><span class="badge warn" title="人事評価の一覧の評価欄が「退職」">評価「退職」</span></div>' : ''}</td>
       <td>${statusBadge(st)}</td></tr>`),
     all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。`,
   );
   const box = document.getElementById('intent-table');
-  box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, { [s.dataset.key]: s.value })));
+  box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, s.dataset.key === 'wish' ? { wish: s.value, wishSource: { via: '手入力', at: new Date().toISOString() } } : { [s.dataset.key]: s.value })));
   box.querySelectorAll('[data-cycle-staff]').forEach((sel) => (sel.onchange = () => {
     const sid = sel.dataset.cycleStaff;
     const res = C.setCycleYear(DATA, sid, fy, Number(sel.value), null, DATA.settings);
@@ -7963,6 +8098,13 @@ function renderIntent() {
     showToast(`${staffName(sid)}：${fyShort(fy)}年度の年目を ${res.from || '-'}年目 → ${res.to}年目 に直しました。${next}`);
   }));
   box.querySelectorAll('[data-eval-open]').forEach((b) => (b.onclick = () => openEvalForm(b.dataset.evalOpen, fy)));
+}
+/** 本人の希望をどこから入れたか（照会の回答なら、その日付と所属の備考） */
+function wishSourceHtml(ev) {
+  const src = ev && ev.wish && ev.wishSource;
+  if (!src || src.via !== '照会の回答') return '';
+  const day = C.toWarekiShort(String(src.at || '').slice(0, 10));
+  return `<div class="wish-source"><small class="muted" title="${escapeHtml(src.file || '')}">照会の回答（${escapeHtml(day)}取込）</small>${ev.wishNote ? `<small class="wish-note" title="${escapeHtml(ev.wishNote)}">備考：${escapeHtml(ev.wishNote)}</small>` : ''}</div>`;
 }
 /** 人事評価の一覧の会計年度任用年数がシステムと違ったときの記録（どちらに合わせたか） */
 /** 3年周期の年目を選んで直すプルダウン */
@@ -8060,7 +8202,7 @@ function openShokaiZip() {
   openModal('本人の希望が未回答の職員の照会一覧', `
     <p class="hint">「年目・任用意向」の対象（フルタイム・パート（月額））のうち、<strong>本人の希望（再度の任用）が未回答</strong>の職員について、所属の補佐あての照会に使う一覧を作ります。
       様式は総務課の「会計年度一覧」と同じ列です。<strong>「再任用の希望の有無」の欄は黄色の空欄</strong>（有・無から選べます）になっているので、所属で記入してもらってください。
-      作るのは<strong>全体の一覧（所属別人数のシート付き）</strong>と、<strong>各課の一覧（「各課」フォルダ）</strong>で、すべてExcelです。</p>
+      作るのは<strong>全体の一覧（所属別人数のシート付き）</strong>と、<strong>各課の一覧（「各課」フォルダ）</strong>で、すべてExcelです。<br>各課から回答が戻ってきたら、「年目・任用意向」タブの<strong>「照会の回答を取り込む」</strong>で、回答のExcelをまとめて（フォルダごと）取り込めます。</p>
     <div class="import-source-note"><strong>「フォルダに保存」がおすすめです。</strong>選んだフォルダの中に「${escapeHtml('再度の任用の希望_照会_…')}」フォルダを作って、Excelをそのまま保存します。
       ZIPでダウンロードした場合は、<strong>ZIPを右クリック →「すべて展開」してから</strong>開いてください（ZIPの中から直接開くと、Windowsのセキュリティで「このファイルへのアクセスがブロックされています」と止められることがあります）。</div>
     <form class="grid-form" onsubmit="return false">
@@ -8075,17 +8217,173 @@ function openShokaiZip() {
   document.getElementById('shokai-asof').onchange = render;
   render();
 }
+/* ---------- 照会の回答の取込（各課から戻ってきた照会一覧をまとめて） ---------- */
+const REPLY_STATUS = {
+  apply: ['取り込む', 'ok'],
+  same: ['登録済みと同じ', ''],
+  differs: ['登録済みと違う', 'warn'],
+  conflict: ['ファイルどうしで食い違い', 'error'],
+  blank: ['空欄（未記入）', 'warn'],
+  unreadable: ['読めない', 'error'],
+  notFound: ['台帳にいない', 'error'],
+  noAppt: ['対象外', ''],
+};
+const wishBadge = (w, raw) => (w === 'yes' ? '<span class="badge ok">有（希望する）</span>' : w === 'no' ? '<span class="badge warn">無（希望しない）</span>' : `<span class="muted">${escapeHtml(raw || '空欄')}</span>`);
+function openShokaiReplyImport(initialFiles) {
+  const loaded = []; // { name, size, records, error }
+  const choices = {};
+  let fy = currentFy();
+  let plan = null;
+  openModal('照会の回答を取り込む（再任用の希望の有無）', `
+    <p class="hint">各課から戻ってきた照会一覧（Excel）の<strong>「再任用の希望の有無」</strong>（有・無）を、「年目・任用意向」の<strong>本人の希望</strong>に取り込みます。
+      <strong>何ファイルでもまとめて取り込めます。</strong>回答のExcelを1つのフォルダに集めて「フォルダを選ぶ」か、ファイルをまとめて選ぶ（Ctrl＋A）か、ここにドラッグしてください。</p>
+    <div class="reply-drop" id="reply-drop">
+      <div><strong>回答のExcelをここにドラッグ</strong>（複数可）</div>
+      <div class="row-actions center">
+        <label class="btn-primary file-btn">フォルダを選ぶ<input type="file" id="reply-folder" webkitdirectory multiple hidden></label>
+        <label class="btn-secondary file-btn">ファイルを選ぶ（複数可）<input type="file" id="reply-files" accept=".xlsx,.xlsm,.xls" multiple hidden></label>
+        <button type="button" class="btn-small" id="reply-clear">選んだファイルを全部外す</button>
+      </div>
+      <div class="muted">ファイル名は変わっていても構いません（中の見出し「氏名」「再任用の希望の有無」で読みます）。全体の一覧と各課の一覧の両方を入れても、二重にはなりません。</div>
+    </div>
+    <form class="grid-form" onsubmit="return false"><label>取り込む年度（本人の希望を入れる年度）<select id="reply-fy">${[fy - 1, fy, fy + 1].map((y) => `<option value="${y}"${y === fy ? ' selected' : ''}>${C.fyLabel(y)}${y === fy ? '（画面上部で選んでいる年度）' : ''}</option>`).join('')}</select></label></form>
+    <div id="reply-preview"></div>
+    <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="reply-run" disabled>この内容で取り込む</button></div>`, { wide: true });
+  const preview = document.getElementById('reply-preview');
+  const runBtn = document.getElementById('reply-run');
+  const addFiles = async (list) => {
+    const files = [...list].filter((f) => !/^~\$/.test(f.name));
+    const skipped = [];
+    for (const f of files) {
+      const path = f.webkitRelativePath || f.name;
+      if (!/\.(xlsx|xlsm|xls)$/i.test(f.name)) { if (/\.zip$/i.test(f.name)) skipped.push(`${f.name}（ZIPは「すべて展開」してから、展開したフォルダを選んでください）`); continue; }
+      if (loaded.some((x) => x.name === path && x.size === f.size)) continue;
+      try {
+        const wb = await readWorkbook(f);
+        const records = [];
+        let sheets = 0;
+        for (const n of wb.SheetNames) {
+          const res = C.parseShokaiReply(sheetRows(wb.Sheets[n]));
+          if (res) { sheets += 1; records.push(...res.records); }
+        }
+        loaded.push({ name: path, size: f.size, records, error: sheets ? '' : '見出し「氏名」「再任用の希望の有無」が見つかりません（照会の回答ではないようです）' });
+      } catch (e) {
+        loaded.push({ name: path, size: f.size, records: [], error: `読み込めません：${e.message}` });
+      }
+    }
+    if (skipped.length) showToast(`取り込めないファイル：${skipped.join('、')}`);
+    render();
+  };
+  const render = () => {
+    if (!loaded.length) { preview.innerHTML = ''; runBtn.disabled = true; return; }
+    const asOf = C.defaultAsOf(fy, todayISO());
+    plan = C.planShokaiReplies(DATA, fy, loaded.filter((x) => !x.error), DATA.settings, asOf);
+    // 確認が必要な行を先に、あとは所属の順
+    const rank = (e) => (['conflict', 'unreadable', 'notFound', 'differs'].includes(e.status) ? 0 : ['blank'].includes(e.status) ? 2 : ['same', 'noAppt'].includes(e.status) ? 3 : 1);
+    const es = sortByDeptEntries(plan.entries).map((e, i) => [e, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]);
+    const cnt = (s) => es.filter((e) => e.status === s).length;
+    const willApply = es.filter((e) => e.status === 'apply' || (e.status === 'differs' && choices[e.staffId] !== 'keep') || (e.status === 'conflict' && ['yes', 'no'].includes(choices[e.staffId])));
+    const missDepts = {};
+    plan.missing.forEach((a) => { (missDepts[a.dept || '（所属なし）'] = missDepts[a.dept || '（所属なし）'] || []).push(a); });
+    loaded.sort((x, y) => x.name.localeCompare(y.name, 'ja'));
+    const fileRows = loaded.map((f, i) => {
+      const filled = f.records.filter((r) => r.wish).length;
+      return `<tr class="${f.error ? 'row-warning' : ''}"><td>${escapeHtml(f.name)}</td><td>${f.error ? `<span class="error-text">${escapeHtml(f.error)}</span>` : `${f.records.length}人（記入あり ${filled}人・空欄 ${f.records.length - filled}人）`}</td>
+        <td><button type="button" class="btn-small" data-reply-remove="${i}">外す</button></td></tr>`;
+    });
+    const choiceCell = (e) => {
+      if (e.status === 'differs') {
+        const v = choices[e.staffId] === 'keep' ? 'keep' : 'reply';
+        return `<select class="reply-choice${v === 'reply' ? ' chosen-file' : ''}" data-reply-choice="${e.staffId}"><option value="reply"${v === 'reply' ? ' selected' : ''}>回答に合わせる（${C.WISH_LABEL[e.wish]}）</option><option value="keep"${v === 'keep' ? ' selected' : ''}>今のまま（${C.WISH_LABEL[e.current]}）</option></select>`;
+      }
+      if (e.status === 'conflict') {
+        const v = choices[e.staffId] || '';
+        return `<select class="reply-choice" data-reply-choice="${e.staffId}"><option value=""${v ? '' : ' selected'}>取り込まない（選んでください）</option><option value="yes"${v === 'yes' ? ' selected' : ''}>希望する（有）</option><option value="no"${v === 'no' ? ' selected' : ''}>希望しない（無）</option></select>`;
+      }
+      return `<span class="badge ${REPLY_STATUS[e.status][1]}">${REPLY_STATUS[e.status][0]}</span>`;
+    };
+    const reasonOf = (e) => (e.status === 'notFound' ? '職員番号・氏名で職員台帳に見つかりません'
+      : e.status === 'noAppt' ? `${C.fyLabel(fy)}のフルタイム・パート（月額）の任用がありません`
+        : e.status === 'conflict' ? e.answers.filter((x) => x.wish).map((x) => `${escapeHtml(x.file.split('/').pop())}：${x.wish === 'yes' ? '有' : '無'}`).join('<br>')
+          : e.status === 'unreadable' ? `「${escapeHtml(e.answers.map((x) => x.wishRaw).filter(Boolean).join('・'))}」を有・無として読めません`
+            : e.status === 'differs' ? `登録済み：${C.WISH_LABEL[e.current]}${e.current && C.evaluationFor(DATA, e.staffId, fy)?.wishSource ? '（照会の回答）' : ''}` : '');
+    preview.innerHTML = `
+      <details class="reply-files"${loaded.some((f) => f.error) ? ' open' : ''}><summary>読み込んだファイル：${loaded.length}ファイル${loaded.some((f) => f.error) ? `（<span class="error-text">読めないファイル ${loaded.filter((f) => f.error).length}件</span>）` : ''}　（ファイルごとの人数・外す）</summary>
+      ${tableHtml(['ファイル', '読み取った行', ''], fileRows)}</details>
+      <div class="mini-stats" id="reply-stats">${miniStats([
+        ['取り込む', `${willApply.length}人`, 'ok'],
+        ['うち希望する（有）', `${willApply.filter((e) => (e.status === 'conflict' ? choices[e.staffId] : e.wish) === 'yes').length}人`],
+        ['うち希望しない（無）', `${willApply.filter((e) => (e.status === 'conflict' ? choices[e.staffId] : e.wish) === 'no').length}人`, 'warn'],
+        ['確認が必要', `${cnt('differs') + cnt('conflict') + cnt('unreadable') + cnt('notFound')}人`, cnt('conflict') + cnt('unreadable') + cnt('notFound') ? 'err' : ''],
+        ['空欄（未記入）', `${cnt('blank')}人`, cnt('blank') ? 'warn' : ''],
+        ['まだ回答がない', `${plan.missing.length}人`, plan.missing.length ? 'err' : ''],
+      ])}</div>
+      ${tableHtml(['所属名', '氏名', '回答', '備考（所属の記入）', '取込・確認すること'], es.map((e) => `<tr class="${['conflict', 'unreadable', 'notFound'].includes(e.status) ? 'row-warning' : e.status === 'differs' ? 'row-years-diff' : ['same', 'noAppt'].includes(e.status) ? 'row-muted' : ''}">
+        <td>${escapeHtml(e.dept || '')}</td><td>${e.staffId ? nameLink(e.staffId) : escapeHtml(e.name)}<br><small class="muted">${escapeHtml(e.number || '')}</small></td>
+        <td>${e.status === 'conflict' ? '<span class="badge error">食い違い</span>' : wishBadge(e.wish, e.answers.map((x) => x.wishRaw).filter(Boolean)[0])}</td>
+        <td>${e.note ? `${e.retireWord ? '<span class="badge warn">退職の記入</span> ' : ''}${escapeHtml(e.note)}` : ''}</td>
+        <td>${choiceCell(e)}${reasonOf(e) ? `<div class="reply-reason"><small>${reasonOf(e)}</small></div>` : ''}</td></tr>`), '回答の行がありません。')}
+      ${es.some((e) => e.retireWord) ? '<p class="warn-text">備考に退職について書かれている職員がいます。退職が決まっていれば、右上の「退職を登録」から登録してください（ここでは本人の希望だけを取り込みます）。</p>' : ''}
+      ${plan.missing.length ? `<details class="gone-details" open><summary>まだ回答がない職員：${plan.missing.length}人（${Object.keys(missDepts).length}所属）　照会の対象で、どのファイルにも「有・無」の記入がありません</summary>
+        ${tableHtml(['所属名', '人数', '職員'], Object.entries(missDepts).map(([d, as]) => `<tr><td>${escapeHtml(d)}</td><td>${as.length}人</td><td>${as.map((a) => escapeHtml(staffName(a.staffId))).join('、')}</td></tr>`))}</details>` : '<p class="success-text">照会の対象の職員は、全員分の回答がそろっています。</p>'}`;
+    runBtn.disabled = !willApply.length;
+    runBtn.textContent = willApply.length ? `この内容で取り込む（${willApply.length}人）` : '取り込む回答がありません';
+    preview.querySelectorAll('[data-reply-remove]').forEach((b) => (b.onclick = () => { loaded.splice(Number(b.dataset.replyRemove), 1); render(); }));
+    // 選んでも画面を描き直さない（スクロール位置がそのまま）。人数だけ数え直す
+    preview.querySelectorAll('[data-reply-choice]').forEach((s) => (s.onchange = () => {
+      choices[s.dataset.replyChoice] = s.value;
+      s.classList.toggle('chosen-file', s.value === 'reply');
+      const n = es.filter((e) => e.status === 'apply' || (e.status === 'differs' && choices[e.staffId] !== 'keep') || (e.status === 'conflict' && ['yes', 'no'].includes(choices[e.staffId]))).length;
+      runBtn.disabled = !n;
+      runBtn.textContent = n ? `この内容で取り込む（${n}人）` : '取り込む回答がありません';
+      const st = preview.querySelector('#reply-stats .mini-stat.ok .mini-value');
+      if (st) st.textContent = `${n}人`;
+    }));
+  };
+  document.getElementById('reply-fy').onchange = (e) => { fy = Number(e.target.value); render(); };
+  document.getElementById('reply-folder').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+  document.getElementById('reply-files').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+  document.getElementById('reply-clear').onclick = () => { loaded.length = 0; Object.keys(choices).forEach((k) => delete choices[k]); render(); };
+  const drop = document.getElementById('reply-drop');
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
+  runBtn.onclick = () => {
+    if (!plan) return;
+    const res = C.applyShokaiReplies(DATA, fy, plan.entries, choices, new Date().toISOString());
+    saveData();
+    renderAll();
+    const left = C.shokaiTargets(DATA, fy, DATA.settings, C.defaultAsOf(fy, todayISO())).targets.length;
+    preview.innerHTML = `<div class="import-summary"><p class="success-text">本人の希望を ${res.applied}人 取り込みました（希望する ${res.yes}人・希望しない ${res.no}人）${res.skipped ? `。選ばなかった ${res.skipped}人 は取り込んでいません` : ''}。</p>
+      <p>${left ? `本人の希望がまだ未回答の職員は <strong>${left}人</strong> です。` : '本人の希望が未回答の職員はいなくなりました。'}「年目・任用意向」タブで確認できます（希望しない職員は、翌年度の見込みが「残らない見込み」になります）。</p>
+      ${left ? '<div class="row-actions"><button type="button" class="btn-secondary" id="reply-reshokai">未回答の職員の照会一覧をもう一度作る</button></div>' : ''}</div>`;
+    runBtn.disabled = true;
+    runBtn.textContent = '取り込みました';
+    loaded.length = 0;
+    const re = document.getElementById('reply-reshokai');
+    if (re) re.onclick = () => { closeModal(); setTimeout(openShokaiZip); };
+    showToast(`照会の回答を取り込みました（${res.applied}人）`);
+  };
+  if (initialFiles && initialFiles.length) addFiles(initialFiles);
+}
+/** 回答の一覧を所属の順（任用一覧と同じ並び）に並べる */
+function sortByDeptEntries(entries) {
+  const order = new Map();
+  sortByDept(entries.filter((e) => e.appt).map((e) => e.appt)).forEach((a, i) => order.set(a.id, i));
+  const big = 1e9;
+  return entries.slice().sort((x, y) => (x.appt ? order.get(x.appt.id) : big) - (y.appt ? order.get(y.appt.id) : big) || String(x.dept || '').localeCompare(String(y.dept || ''), 'ja'));
+}
 function exportIntent() {
   const fy = currentFy();
   const asOf = C.defaultAsOf(fy, todayISO());
-  const rows = [[`${C.formatDateJa(asOf)}時点（退職済み・採用前の職員は含めない）`], ['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '退職の意向', '翌年度の見込み']];
+  const rows = [[`${C.formatDateJa(asOf)}時点（退職済み・採用前の職員は含めない）`], ['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '照会の回答の備考', '退職の意向', '翌年度の見込み']];
   for (const a of sortByDept(C.latestAppointmentsOfFy(DATA, fy).filter((x) => C.isIntentTarget(x) && C.inServiceAt(DATA, x, asOf).ok))) {
     const s = staffById(a.staffId) || {};
     const ev = C.evaluationFor(DATA, a.staffId, fy);
     const pfy = C.publicRecruitFy(DATA, a, DATA.settings);
     const sy = C.continuousServiceYears(DATA, a);
     rows.push([s.number || '', s.name || '', a.dept, a.title, C.KUBUN_LABEL[C.kubunOf(a)], `${C.yearInServiceOf(DATA, a)}年目`, pfy ? `${fyShort(pfy)}.4` : '',
-      sy === 0 ? '初年' : `${sy}年`, ev ? ev.overall || '' : '', C.reappointEligibility(DATA, a, DATA.settings).label, ev && ev.wish ? C.WISH_LABEL[ev.wish] : '未回答',
+      sy === 0 ? '初年' : `${sy}年`, ev ? ev.overall || '' : '', C.reappointEligibility(DATA, a, DATA.settings).label, ev && ev.wish ? C.WISH_LABEL[ev.wish] : '未回答', ev && ev.wish && ev.wishNote ? ev.wishNote : '',
       ev && ev.retireIntent ? `あり${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `（${ev.retireText}）` : ''}` : '',
       C.continuationStatus(DATA, a, DATA.settings).label]);
   }
@@ -9019,6 +9317,7 @@ function init() {
   document.getElementById('intent-filter').onchange = renderIntent;
   document.getElementById('btn-intent-export').onclick = exportIntent;
   document.getElementById('btn-intent-import').onclick = () => openInlineImport('hyoka');
+  document.getElementById('btn-intent-reply').onclick = () => openShokaiReplyImport();
   document.getElementById('btn-intent-shokai').onclick = openShokaiZip;
   document.getElementById('btn-recruit-add').onclick = () => openRecruitForm(null);
   document.getElementById('btn-recruit-export').onclick = exportRecruit;

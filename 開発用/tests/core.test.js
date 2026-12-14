@@ -1116,6 +1116,68 @@ test('照会一覧：本人の希望が未回答の職員を所属ごとにま�
   assert.strictEqual(C.safeFileName('総務課/職員係'), '総務課_職員係');
 });
 
+test('照会の回答：各課から戻った照会一覧（複数ファイル）をまとめて本人の希望に取り込む', () => {
+  const X = require('../vendor/xlsx.core.min.js');
+  const d = baseData();
+  d.staff.push({ id: 's2', number: '1002', name: '架空 太郎' }, { id: 's3', number: '1003', name: '見本 次郎' },
+    { id: 's4', number: '1004', name: '例示 三郎' }, { id: 's5', number: '1005', name: '試験 五郎' });
+  d.appointments.push(
+    appt({ staffId: 's1', type: 'full', payType: 'monthly', dept: '市民課' }),
+    appt({ staffId: 's2', type: 'part', payType: 'monthly', dept: '税務課' }),
+    appt({ staffId: 's3', type: 'full', payType: 'monthly', dept: '市民課' }),
+    appt({ staffId: 's4', type: 'full', payType: 'monthly', dept: '税務課' }),
+    appt({ staffId: 's5', type: 'full', payType: 'monthly', dept: '福祉課' }));
+  const res = C.buildShokaiFiles(d, 2026, d.settings, '2026-12-03');
+  assert.strictEqual(res.rows.length, 5);
+  // 各課が「再任用の希望の有無」（K列）と備考（M列）を記入して返してきた想定。行の並べ替え・見出しの改行はそのまま
+  const fill = (bytes, answers) => {
+    const wb = X.read(bytes, { type: 'array' });
+    const rows = X.utils.sheet_to_json(wb.Sheets['会計年度一覧'], { header: 1, defval: '' });
+    rows.slice(1).forEach((r) => { const a = answers[r[3]]; if (a) { r[10] = a[0]; r[12] = a[1] || ''; } });
+    return rows;
+  };
+  const shimin = res.files.find((f) => f.dept === '市民課');
+  const zeimu = res.files.find((f) => f.dept === '税務課');
+  const all = res.files.find((f) => f.kind === 'all');
+  const files = [
+    { name: '市民課.xlsx', records: C.parseShokaiReply(fill(shimin.bytes, { '山田 花子': ['有'], '見本 次郎': ['無', '本人が3月末で退職予定'] })).records },
+    { name: '税務課.xlsx', records: C.parseShokaiReply(fill(zeimu.bytes, { '架空 太郎': ['有'], '例示 三郎': ['無'] })).records },
+    // 全体の一覧も一緒に選んだ（ほとんど空欄。例示 三郎は税務課と食い違い）
+    { name: '00_全体.xlsx', records: C.parseShokaiReply(fill(all.bytes, { '例示 三郎': ['有'] })).records },
+  ];
+  // 「所属別人数」のシートは照会の回答として読まない
+  const sum = X.read(all.bytes, { type: 'array' });
+  assert.strictEqual(C.parseShokaiReply(X.utils.sheet_to_json(sum.Sheets['所属別人数'], { header: 1 })), null);
+  // 架空 太郎はすでに「希望しない」で登録済み（回答は「有」）
+  d.evaluations.push({ id: 'e2', staffId: 's2', fiscalYear: 2026, wish: 'no', items: {} });
+  const plan = C.planShokaiReplies(d, 2026, files, d.settings, '2026-12-03');
+  const st = Object.fromEntries(plan.entries.map((e) => [e.name, e.status]));
+  assert.deepStrictEqual(st, { '山田 花子': 'apply', '見本 次郎': 'apply', '架空 太郎': 'differs', '例示 三郎': 'conflict', '試験 五郎': 'blank' });
+  assert.strictEqual(plan.entries.find((e) => e.name === '見本 次郎').retireWord, true);
+  // 架空 太郎は登録済みのため照会の対象外。試験 五郎（福祉課）は回答なし
+  assert.deepStrictEqual(plan.missing.map((a) => a.staffId), ['s5']);
+  const out = C.applyShokaiReplies(d, 2026, plan.entries, { s4: 'no' }, '2026-12-14T00:00:00Z');
+  assert.deepStrictEqual(out, { applied: 4, yes: 2, no: 2, skipped: 0 });
+  const wish = (id) => (C.evaluationFor(d, id, 2026) || {}).wish || '';
+  assert.deepStrictEqual(['s1', 's2', 's3', 's4', 's5'].map(wish), ['yes', 'yes', 'no', 'no', '']);
+  const ev3 = C.evaluationFor(d, 's3', 2026);
+  assert.strictEqual(ev3.wishNote, '本人が3月末で退職予定');
+  assert.deepStrictEqual([ev3.wishSource.via, ev3.wishSource.file], ['照会の回答', '市民課.xlsx']);
+  assert.strictEqual(C.evaluationFor(d, 's2', 2026).wishSource.before, 'no');
+  // 「今のまま」を選んだ人・食い違いで選ばなかった人は取り込まない
+  const d2 = baseData();
+  d2.staff.push({ id: 's2', number: '1002', name: '架空 太郎' });
+  d2.appointments.push(appt({ staffId: 's2', type: 'full', payType: 'monthly' }));
+  d2.evaluations.push({ id: 'e2', staffId: 's2', fiscalYear: 2026, wish: 'no', items: {} });
+  const p2 = C.planShokaiReplies(d2, 2026, [{ name: 'a', records: [{ _row: 2, number: '1002', name: '架空 太郎', wish: 'yes', wishRaw: '有', note: '' }] }], d2.settings, '2026-12-03');
+  assert.deepStrictEqual(C.applyShokaiReplies(d2, 2026, p2.entries, { s2: 'keep' }), { applied: 0, yes: 0, no: 0, skipped: 1 });
+  assert.strictEqual(C.evaluationFor(d2, 's2', 2026).wish, 'no');
+  // 台帳にいない人・読めない記入
+  const p3 = C.planShokaiReplies(d2, 2026, [{ name: 'b', records: [{ _row: 2, number: '9999', name: '不明 さん', wish: '', wishRaw: '', note: '' },
+    { _row: 3, number: '1002', name: '架空 太郎', wish: '', wishRaw: '検討中', unreadable: true, note: '' }] }], d2.settings, '2026-12-03');
+  assert.deepStrictEqual(p3.entries.map((e) => e.status), ['notFound', 'unreadable']);
+});
+
 test('3年周期の年目を手で直す：任用と年度ごとの年数をそろえ、元の年目を残す', () => {
   const d = baseData();
   d.staff.push({ id: 's2', number: '1002', name: '架空 太郎' });
