@@ -15,29 +15,89 @@ let selectedExamId = null;
 /* ------------------------------------------------------------
  * 保存・共通
  * ------------------------------------------------------------ */
+let lastRaw = null; // このタブが最後に読み書きした保存データ（別のタブが書き換えたかの判定に使う）
+let staleTab = false; // 別のタブで編集中・書き換え済み：このタブからは保存しない（先の登録を古い内容で消さないため）
+let saveBlocked = false; // 直前の保存を staleTab のため止めた（フォームは閉じずに入力を残す）
+const STALE_MSG = '別のタブ（ウィンドウ）でこのツールのデータが更新されたため、このタブからは保存していません（別のタブの登録を消さないため）。入力した内容を控えてから、このタブを再読み込みしてください。';
 function loadData() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
+    lastRaw = raw;
     DATA = C.normalizeData(raw ? JSON.parse(raw) : null);
   } catch (e) {
     DATA = C.emptyData();
     showToast('保存データを読み込めませんでした。バックアップから復元してください。');
   }
 }
+/** 別のタブが書き換えたことを知らせる（1回だけ・画面上部に出したまま） */
+function markStale() {
+  staleTab = true;
+  if (document.getElementById('stale-banner')) return;
+  const el = document.createElement('div');
+  el.id = 'stale-banner';
+  el.setAttribute('role', 'alert');
+  el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:10000;background:#b00020;color:#fff;padding:8px 12px;font-weight:bold';
+  el.innerHTML = `${escapeHtml(STALE_MSG)} <button type="button" class="btn-small">再読み込み</button>`;
+  el.querySelector('button').onclick = () => location.reload();
+  document.body.appendChild(el);
+}
+/** 保存データを書き込む。別のタブが先に書き換えていたら上書きしない。戻り値：'ok'／'stale'／'fail' */
+function writeStore() {
+  try {
+    if (staleTab || localStorage.getItem(STORAGE_KEY) !== lastRaw) { markStale(); return 'stale'; }
+    const raw = JSON.stringify(DATA);
+    localStorage.setItem(STORAGE_KEY, raw);
+    lastRaw = raw;
+    return 'ok';
+  } catch (e) {
+    return 'fail';
+  }
+}
+/**
+ * 同じツールを別のタブで開いていたら、後から開いたタブでは編集させない（Web Locks）。先のタブが閉じたら読み込み直して使える。
+ * Web Locks が使えないとき（file:// など）は、保存のときの確認（writeStore）で先のタブの登録を守る。
+ */
+function lockTab() {
+  if (!navigator.locks) { init(); return; }
+  // 自動保存を含む初期化も順番待ちの対象。先のタブを閉じた時点の最新データを読み込む。
+  const notice = document.createElement('dialog');
+  notice.id = 'tab-lock';
+  notice.style.cssText = 'padding:24px;max-width:min(520px,90vw);border:0;border-radius:8px';
+  notice.innerHTML = '<strong>別のタブで会計年度任用職員管理を開いています</strong><p>登録内容を守るため、このタブでは編集できません。先に開いたタブを閉じると、最新のデータを読み込んで自動で再開します。</p>';
+  notice.oncancel = e => e.preventDefault();
+  document.body.appendChild(notice);
+  document.body.inert = true;
+  const timer = setTimeout(() => notice.showModal(), 150);
+  const start = () => {
+    clearTimeout(timer);
+    notice.remove();
+    document.body.inert = false;
+    init();
+  };
+  let acquired = false;
+  navigator.locks.request(STORAGE_KEY, () => {
+    acquired = true;
+    start();
+    return new Promise(() => {}); // タブを閉じるまで保持
+  }).catch(err => {
+    if (acquired) throw err;
+    start(); // 利用できない環境でも writeStore で更新の有無を照合
+  });
+}
 let dataSaved = true; // 直前のブラウザへの保存が成功したか（失敗中は、画面上の登録を根拠に下書きを消さない）
 /** ブラウザへ保存する。quiet：失敗のお知らせ（alert）を出さない（呼び出し側が画面の中で知らせ、追加を取り消すとき） */
 function saveData(opts) {
   const quiet = !!(opts && opts.quiet === true);
-  let ok = true;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(DATA));
-  } catch (e) {
-    ok = false;
-    if (!quiet) alert('ブラウザへの保存に失敗しました。容量不足の可能性があります。すぐにバックアップを保存してください。');
-  }
-  dataSaved = ok;
-  renderAll();
-  return ok;
+  const r = writeStore();
+  if (r === 'stale') saveBlocked = true;
+  if (r !== 'ok' && !quiet) alert(r === 'stale' ? STALE_MSG : 'ブラウザへの保存に失敗しました。容量不足の可能性があります。すぐにバックアップを保存してください。');
+  dataSaved = r === 'ok';
+  if (dataSaved || !quiet) renderAll();
+  return r === 'ok';
+}
+/** 保存に失敗した理由（画面の中で知らせるとき） */
+function saveFailText() {
+  return staleTab ? STALE_MSG : 'ブラウザへの保存に失敗しました（保存容量の不足など）。';
 }
 function loadUi() {
   try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) { return {}; }
@@ -55,6 +115,7 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function showToast(msg) {
+  if (staleTab) return;
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.add('show');
@@ -229,6 +290,7 @@ function readHireDrafts() {
   try { const o = JSON.parse(localStorage.getItem(HIRE_DRAFT_STORE) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
 }
 function writeHireDrafts(o) {
+  if (staleTab) return false;
   try { localStorage.setItem(HIRE_DRAFT_STORE, JSON.stringify(o)); return true; } catch (e) { return false; }
 }
 /** 職員・年度の下書き（使えないもの・別の職員や年度のものは返さない） */
@@ -277,7 +339,7 @@ function hireSaveFailHtml(draftOk, retryLabel, count) {
   const draftText = draftOk === true ? '入力は、この画面と<strong>この端末の下書き</strong>に残っています。'
     : draftOk === false ? '入力はこの画面に残っています（<strong>下書きも保存できませんでした。この画面を閉じると入力は失われます</strong>）。'
       : '入力はこの画面に残っています（閉じると入力は失われます）。';
-  return `<div class="hire-save-fail" role="alert"><strong>登録できませんでした：ブラウザへの保存に失敗しました（保存容量の不足など）。</strong>
+  return `<div class="hire-save-fail" role="alert"><strong>登録できませんでした：${escapeHtml(saveFailText())}</strong>
     <p>${who}<strong>登録していません</strong>（取り消してあります）。③資格取得手続には進みません。①職員台帳の登録はそのままです。${draftText}</p>
     <p><strong>再試行：</strong>時間をおく、ほかのタブやウィンドウで開いているこのツールを閉じるなどしてから、下の「${escapeHtml(retryLabel)}」を押してください。登録されるのは1回分だけです。何度やっても失敗する場合は、この画面を閉じずにシステムの担当に相談してください（②の入力・下書きはJSONバックアップには入りません）。</p>
     <button type="button" class="btn-primary" id="hire-retry">${escapeHtml(retryLabel)}</button></div>`;
@@ -388,8 +450,14 @@ function openForm(title, fields, values, onSubmit, { wide, before = '', after = 
       if (el) el.focus();
       return;
     }
+    saveBlocked = false;
     const res = onSubmit(vals, { alt });
-    if (typeof res === 'string') document.getElementById('modal-errors').innerHTML = res;
+    if (typeof res === 'string') {
+      const box = document.getElementById('modal-errors');
+      box.innerHTML = res;
+      box.querySelector('[role="alert"]')?.scrollIntoView({block: 'center'});
+    }
+    else if (saveBlocked) { const box = document.getElementById('modal-errors'); if (box) box.innerHTML = `<p class="error-text">${escapeHtml(STALE_MSG)}</p>`; } // 入力を残す
     else if (res !== false) closeModal();
   };
   document.getElementById('modal-cancel').onclick = closeModal;
@@ -836,6 +904,7 @@ function openStaffForm(staff, afterSave, preset, opts = {}) {
       }
     }
     let saved;
+    const prevSaved = dataSaved;
     if (isNew) {
       saved = { id: C.uid('st'), ...v, category: '会計年度任用職員', createdAt: new Date().toISOString() };
       DATA.staff.push(saved);
@@ -843,7 +912,15 @@ function openStaffForm(staff, afterSave, preset, opts = {}) {
       Object.assign(staff, v);
       saved = staff;
     }
-    saveData();
+    if (isNew) {
+      // 新規採用①：保存できたときだけ ② へ。失敗したら追加を取り消し、入力を残す（もう一度押しても1人分だけ）
+      if (!saveData({ quiet: true })) {
+        DATA.staff.splice(DATA.staff.indexOf(saved), 1);
+        dataSaved = prevSaved;
+        renderAll();
+        return `<p class="hire-save-fail" role="alert"><strong>登録できませんでした。</strong> ${escapeHtml(saveFailText())}職員台帳には登録していません。入力はこのままです。${staleTab ? '' : 'この画面を閉じずに保存先の空き容量を確認し、もう一度登録してください。'}</p>`;
+      }
+    } else saveData();
     showToast(isNew ? '職員を追加しました。' : '職員情報を更新しました。');
     if (afterSave) afterSave(saved);
     return undefined;
@@ -3119,10 +3196,22 @@ function runImport() {
   const { kind, result } = importState;
   // 「全員分の名簿」のチェックは、結果を表示すると消えるので先に読む
   const rosterFull = kind === 'meibo' && !!(impEl('import-roster-full') && impEl('import-roster-full').checked);
+  const snap = JSON.stringify(DATA);
+  const prevSaved = dataSaved;
   const res = planImport(kind, result.records, kind === 'ninyoIchiran' || impEl('import-create-staff').checked, true);
-  saveData();
-  initFiscalYearPicker();
+  const absent = rosterFull ? C.applyRosterPresence(DATA, rosterPresentIds(result.records), todayISO()) : [];
   const box = impEl('import-preview');
+  if (!saveData({ quiet: true })) {
+    // 保存できなかった：取込の前に戻す。貼り付け・ファイル・確認画面はそのままなので、もう一度押しても1回分だけ取り込む
+    DATA = JSON.parse(snap);
+    dataSaved = prevSaved;
+    renderAll();
+    box.querySelector('.import-save-error')?.remove();
+    box.insertAdjacentHTML('afterbegin', `<p class="hire-save-fail import-save-error" role="alert">取り込めませんでした：${escapeHtml(saveFailText())}今回の取込は反映されていません。${staleTab ? '' : 'この画面を閉じずに保存先の空き容量を確認し、もう一度取り込んでください。'}</p>`);
+    box.scrollIntoView({ block: 'start' });
+    return;
+  }
+  initFiscalYearPicker();
   box.innerHTML = `<p class="success-text">取込が完了しました：新規 ${res.add}件／更新 ${res.update}件／スキップ ${res.skip.length + result.skipped.length}件${res.newStaff ? `／職員を自動追加 ${res.newStaff}人` : ''}</p>`;
   if (kind === 'jinjiNinyo') {
     const fy = currentFy();
@@ -3150,8 +3239,6 @@ function runImport() {
     box.innerHTML += `<p class="muted">${C.fyLabel(res.fy)}の年目として取り込み、${C.fyLabel(res.fy)}の任用の年目を${res.changedYears || 0}件更新しました。「年目・任用意向」タブ（画面上部で${C.fyLabel(res.fy)}を選択）で確認できます。</p>`;
   }
   if (rosterFull) {
-    const absent = C.applyRosterPresence(DATA, rosterPresentIds(result.records), todayISO());
-    saveData();
     if (absent.length) {
       box.innerHTML += `<div class="years-alert"><div class="years-alert-title">名簿にいない在職中の職員が ${absent.length}人 います（退職している可能性）</div>
         <p>退職していれば「退職を登録」、在職中なら「在職中（名簿漏れ）」を押してください。任用一覧の「名簿にいない職員の確認」からも開けます。</p>
@@ -4672,7 +4759,7 @@ let yeOpen = null; // 開いている通知
 /** チェックリストがなければ作って保存する（描画中に呼ぶため saveData は使わない） */
 function ensureYearEndSaved(targetFy) {
   if (!C.ensureYearEnd(DATA, targetFy)) return;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(DATA)); } catch (e) { /* 次の保存時に書き込まれる */ }
+  writeStore(); // 失敗しても次の保存時に書き込まれる（別のタブが書き換えていたら上書きしない）
 }
 function yeDate(iso) { return iso ? C.toWarekiShort(iso) : ''; }
 function yeBar(done, total) {
@@ -5164,6 +5251,8 @@ function renderAll() {
 }
 function init() {
   loadData();
+  // 別のタブが保存したら、このタブは古い内容なので保存させない（知らせを出す）
+  window.addEventListener('storage', (e) => { if (e.key === STORAGE_KEY && e.newValue !== lastRaw) markStale(); });
   initTabs();
   initGuide();
   initFiscalYearPicker();
@@ -5276,4 +5365,4 @@ function init() {
   renderAll();
 }
 
-document.addEventListener('DOMContentLoaded', init);
+document.addEventListener('DOMContentLoaded', lockTab);
