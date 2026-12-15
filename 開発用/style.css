@@ -826,3 +826,42 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
   #appoint-table tr > :nth-child(2) { min-width:98px; max-width:105px; }
   #appoint-table tr > :nth-child(-n+2) { padding:5px; }
 }
+
+/* メニューを業務別にまとめる（日常・年度更新・評価・採用・設定等） */
+.tabs-list { column-gap: 10px; row-gap: 0; align-items: stretch; }
+.tab-group { display: flex; align-items: stretch; flex-wrap: nowrap; }
+.tab-group-label { display: flex; align-items: center; font-size: 11px; font-weight: 600; color: #64748b; padding: 0 8px 0 0; margin-right: 2px; border-right: 2px solid #dbe3ec; white-space: nowrap; letter-spacing: .02em; }
+.tab-group[data-group="daily"] .tab-group-label { color: #1d4ed8; border-right-color: #bfd3f8; }
+.tabs-list .tab-btn { padding: 9px 9px; }
+@media (max-width: 1100px) { .tabs-list .tab-btn { padding: 8px 8px; font-size: 13px; } }
+
+/* ホーム：業務の入口と次の作業 */
+.home-start h2 { margin-bottom: 0; }
+.home-entry { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin: 10px 0 6px; }
+.entry-tile { border: 1px solid #d1e1f7; border-radius: 10px; background: #f8fbff; display: flex; flex-direction: column; }
+.entry-tile.primary { border-color: #8fb3ef; background: #eef4ff; }
+.entry-main { font: inherit; text-align: left; background: transparent; border: none; padding: 11px 13px 8px; cursor: pointer; border-radius: 10px; }
+.entry-main:hover { background: #e7f0ff; }
+.entry-title { display: block; font-weight: 700; font-size: 15px; color: #144787; }
+.entry-desc { display: block; font-size: 12px; color: #50647a; margin-top: 2px; }
+.entry-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
+.entry-chip { font: inherit; font-size: 12px; border-radius: 999px; padding: 3px 10px; cursor: pointer; border: 1px solid var(--warning-border); background: var(--warning-bg); color: #7c4a03; }
+.entry-chip.err { border-color: #f5b4b4; background: #fdecec; color: #a11d1d; }
+.home-next-title { margin: 14px 0 6px; font-size: 15px; }
+.home-next { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.next-item { font: inherit; width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: #fff; border: 1px solid var(--border); border-left: 4px solid #cbd5e1; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+.next-item:hover { background: #f5f8fc; }
+.next-item span:first-child { flex: 1 1 auto; }
+.next-item.err { border-left-color: #dc2626; }
+.next-item.warn { border-left-color: #e6aa22; }
+.next-item.info { border-left-color: #3b82f6; color: #334155; font-size: 13px; }
+.next-go { color: var(--primary); font-size: 12px; white-space: nowrap; }
+/* 閉じる前の確認・下書き・台帳の非表示の該当者 */
+.close-guard { position: sticky; top: 0; z-index: 5; background: #fff7e6; border: 2px solid #e6aa22; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.close-guard p { margin: 6px 0 8px; font-size: 13px; }
+.carry-note.draft { border-left-color: #16a34a; background: #effaf2; }
+.staff-hidden-note { margin: 6px 0 10px; padding: 8px 12px; border-radius: 8px; background: #eef4ff; border: 1px solid #bfd3f8; font-size: 13px; }
+.staff-hidden-note.strong { background: var(--warning-bg); border-color: var(--warning-border); }
+.staff-hidden-note.muted-note { background: transparent; border-color: var(--border); color: var(--muted); }
+.roster-flow li { font-size: 13px; }
+.subtitle { font-size: 13px; }

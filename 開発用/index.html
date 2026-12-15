@@ -38,23 +38,30 @@
 </header>
 
 <nav class="tabs">
-  <div class="tabs-list">
-  <button class="tab-btn" data-tab="staff">職員台帳</button>
-  <button class="tab-btn active" data-tab="appoint">任用一覧</button>
-  <button class="tab-btn" data-tab="intent">年目・任用意向</button>
-  <button class="tab-btn" data-tab="recruit">公募職種</button>
-  <button class="tab-btn" data-tab="reappoint">再度の任用</button>
-  <button class="tab-btn" data-tab="retire">退職・残留</button>
-  <button class="tab-btn" data-tab="yearend">年度替わり事務</button>
-  <span class="tab-sep" aria-hidden="true"></span>
-  <button class="tab-btn" data-tab="eval">人事評価</button>
-  <button class="tab-btn" data-tab="exam">採用試験</button>
-  <button class="tab-btn" data-tab="kamoku">科目管理</button>
-  <button class="tab-btn" data-tab="home">状況・手続き</button>
-  <button class="tab-btn" data-tab="import">Excel取込</button>
-  <button class="tab-btn" data-tab="law">根拠法令</button>
-  <button class="tab-btn" data-tab="settings">設定・バックアップ</button>
-  <button class="tab-btn" data-tab="help">使い方</button>
+  <div class="tabs-list" role="tablist" aria-label="業務別のメニュー">
+    <div class="tab-group" data-group="daily"><span class="tab-group-label">日常</span>
+      <button class="tab-btn" data-tab="home" title="業務の入口・次の作業・手続きの状況">ホーム・手続き</button>
+      <button class="tab-btn active" data-tab="appoint">任用一覧</button>
+      <button class="tab-btn" data-tab="staff">職員台帳</button>
+      <button class="tab-btn" data-tab="retire">退職・残留</button>
+    </div>
+    <div class="tab-group" data-group="yearly"><span class="tab-group-label">年度更新</span>
+      <button class="tab-btn" data-tab="intent">年目・任用意向</button>
+      <button class="tab-btn" data-tab="recruit">公募職種</button>
+      <button class="tab-btn" data-tab="reappoint">再度の任用</button>
+      <button class="tab-btn" data-tab="yearend">年度替わり事務</button>
+    </div>
+    <div class="tab-group" data-group="evalexam"><span class="tab-group-label">評価・採用</span>
+      <button class="tab-btn" data-tab="eval">人事評価</button>
+      <button class="tab-btn" data-tab="exam">採用試験</button>
+    </div>
+    <div class="tab-group" data-group="settings"><span class="tab-group-label">設定等</span>
+      <button class="tab-btn" data-tab="import">Excel取込</button>
+      <button class="tab-btn" data-tab="kamoku">科目管理</button>
+      <button class="tab-btn" data-tab="settings">設定・バックアップ</button>
+      <button class="tab-btn" data-tab="law">根拠法令</button>
+      <button class="tab-btn" data-tab="help">使い方</button>
+    </div>
   </div>
   <button class="btn-secondary tab-newhire tab-retire" id="btn-retire-global" title="在職中の職員を選んで、退職日・退職事由を登録します（年度途中の退職もいつでも）">退職を登録</button>
   <button class="btn-primary tab-newhire" id="btn-newhire-global" title="①職員の登録（職員名簿の貼り付け・Excel取込）→ ②任用の登録 → ③資格取得手続の状況 の順に進みます">＋ 新規採用を登録</button>
@@ -63,6 +70,12 @@
 <main>
   <!-- ============ ホーム ============ -->
   <section id="panel-home" class="tab-panel">
+    <div class="card home-start">
+      <div class="card-header-row"><h2>業務の入口</h2><span class="muted">やりたいことを押すと、その画面が開きます（数字は今の未処理の件数）</span></div>
+      <div id="home-entry" class="home-entry"></div>
+      <h3 class="home-next-title">次の作業</h3>
+      <div id="home-next"></div>
+    </div>
     <div id="home-stats" class="stat-grid"></div>
     <div class="card">
       <h2>年度別の状況</h2>
@@ -122,7 +135,8 @@
           <button class="btn-secondary" id="btn-staff-import">職員名簿を貼り付けて取込</button>
         </div>
       </div>
-      <p class="hint">氏名を押すと経歴（いつから働いているか、年度ごとの所属・職名と変更点、人事評価、応募歴）を確認できます。</p>
+      <p class="hint">氏名を押すと経歴（いつから働いているか、年度ごとの所属・職名と変更点、人事評価、応募歴）を確認できます。任用の登録が済んでいない職員（新規採用の続き）は、年度で絞っていても表示し、「②任用を登録」から続けられます。</p>
+      <div id="staff-hidden-note"></div>
       <div id="staff-table"></div>
     </div>
   </section>

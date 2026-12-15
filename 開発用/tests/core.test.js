@@ -1402,3 +1402,70 @@ test('職員名簿にいない在職中の職員を退職の確認対象にす�
   C.applyRosterPresence(d, ['s1', 's2', 's3'], '2027-02-01');
   assert.strictEqual(d.staff.find((s) => s.id === 's3').rosterMissing, undefined);
 });
+
+test('新規採用の続き：任用未登録の職員は、過年度に任用がある人・退職者を含めない', () => {
+  const d = baseData();
+  d.staff.push({ id: 'new1', name: '新規 一子' }, { id: 'old1', name: '過年 二郎' }, { id: 'ret1', name: '退職 三子', retireDate: '2025-03-31' },
+    { id: 'can1', name: '取消 四郎' });
+  d.appointments.push(appt({ staffId: 's1' }), appt({ staffId: 'old1', start: '2024-04-01', end: '2025-03-31' }),
+    appt({ staffId: 'can1', status: 'canceled' }));
+  assert.deepStrictEqual(C.unregisteredStaff(d).map((s) => s.id), ['new1', 'can1']);
+  // 年度で絞った台帳の検索：未登録の人は出す。過年度の人・退職者は「表示していない該当者」として数える
+  const r = C.staffSearch(d, 2026, '', true, ['new1', 'can1']);
+  assert.deepStrictEqual(r.shown.map((s) => s.id).sort(), ['can1', 'new1', 's1']);
+  assert.deepStrictEqual([r.hidden.length, r.hiddenOtherFy, r.hiddenRetired], [2, 1, 1]);
+  const q = C.staffSearch(d, 2026, '過年', true, ['new1']);
+  assert.deepStrictEqual([q.shown.length, q.hidden.map((s) => s.id)], [0, ['old1']]);
+  assert.strictEqual(C.staffSearch(d, 2026, '過年', false, []).shown.length, 1);
+  // かな・番号でも探せる（空白は無視）
+  d.staff.find((s) => s.id === 'new1').kana = 'しんき いちこ';
+  d.staff.find((s) => s.id === 'new1').number = '20001';
+  assert.strictEqual(C.staffSearch(d, 2026, 'しんきいちこ', true, ['new1']).shown[0].id, 'new1');
+  assert.strictEqual(C.staffSearch(d, 2026, '2000', true, ['new1']).shown[0].id, 'new1');
+});
+
+test('新規採用②の下書き：職員・年度ごとに保存し、登録済み・別の職員・削除された職員の下書きは使わない', () => {
+  const d = baseData();
+  d.staff.push({ id: 'n1', name: '新規 一子' }, { id: 'n2', name: '新規 二子' });
+  const dr = C.makeHireDraft('n1', { staffId: 'n2', 'staffId-q': 'x', dept: '市民課', title: '事務補助', start: '2026-12-01', end: '2027-03-31', weeklyHours: '29', obj: {} }, 2026, '2026-12-15T01:00:00Z');
+  // 職員はキーで決まり、フォームの職員欄（別の人）は持たない
+  assert.deepStrictEqual([dr.staffId, dr.fy, dr.values.staffId, dr.values['staffId-q'], dr.values.dept, dr.values.obj], ['n1', 2026, undefined, undefined, '市民課', undefined]);
+  // 年度は開始日から（開始日が翌年度なら翌年度の下書き）
+  assert.strictEqual(C.makeHireDraft('n1', { start: '2027-04-01' }, 2026).fy, 2027);
+  assert.strictEqual(C.makeHireDraft('n1', { start: '' }, 2026).fy, 2026);
+  assert.strictEqual(C.hireDraftKey('n1', '2026'), 'n1:2026');
+  assert.deepStrictEqual(C.hireDraftStatus(d, dr), { ok: true, code: 'ok' });
+  const drafts = { 'n1:2026': dr, 'n2:2026': { ...dr }, 'zz:2026': { ...dr, staffId: 'zz' }, 'n2:2027': C.makeHireDraft('n2', { start: '2027-04-01', dept: '税務課' }, 2027) };
+  // キーと中身の職員が違うもの（混入）・台帳にいない職員のものは除く
+  let pr = C.pruneHireDrafts(d, drafts);
+  assert.deepStrictEqual(Object.keys(pr.kept).sort(), ['n1:2026', 'n2:2027']);
+  assert.deepStrictEqual(pr.dropped.sort(), ['n2:2026', 'zz:2026']);
+  // 任用を登録したら（その年度）、その下書きは使わない。別の年度の下書きは残る
+  d.appointments.push(appt({ staffId: 'n1', start: '2026-12-01' }));
+  assert.strictEqual(C.hireDraftStatus(d, dr).code, 'registered');
+  pr = C.pruneHireDrafts(d, pr.kept);
+  assert.deepStrictEqual(Object.keys(pr.kept), ['n2:2027']);
+  // 取消の任用は登録とみなさない・退職日がある人は使わない
+  d.appointments[d.appointments.length - 1].status = 'canceled';
+  assert.strictEqual(C.hireDraftStatus(d, dr).ok, true);
+  d.staff.find((s) => s.id === 'n1').retireDate = '2026-12-31';
+  assert.strictEqual(C.hireDraftStatus(d, dr).code, 'retired');
+  assert.strictEqual(C.hireDraftStatus(d, { staffId: 'n1', fy: 0, values: {} }).code, 'invalid');
+  // 続けられる職員：未登録の人＋下書きのある人（新しい下書き）
+  const t = C.hireResumeTargets(d, { 'n2:2027': drafts['n2:2027'] });
+  assert.deepStrictEqual(t.map((x) => [x.staff.id, !!x.draft, x.unregistered]), [['s1', false, true], ['n2', true, true]]); // n1 は退職日あり
+});
+
+test('ホームの次の作業：実際の未処理の数を数える', () => {
+  const d = baseData();
+  d.staff.push({ id: 's2', name: '架空 太郎' });
+  d.appointments.push(appt({ staffId: 's1', type: 'full', payType: 'monthly' }), appt({ staffId: 's2', type: 'part', payType: 'hourly' }));
+  d.evaluations.push({ id: 'e1', staffId: 's1', fiscalYear: 2026, wish: 'yes', overall: 'A', items: { a: 'A' } });
+  const c = C.homeWorkCounts(d, 2026, '2026-12-15', d.settings, 2);
+  assert.strictEqual(c.resume, 2);
+  assert.strictEqual(c.wishMissing, 0); // 時間額パートは本人の希望の対象外
+  assert.strictEqual(c.evalMissing, C.missingEvaluations(d, 2026).length);
+  assert.strictEqual(c.rosterMissing, 0);
+  d.staff[0].rosterMissing = { at: '2026-12-10' };
+  assert.strictEqual(C.homeWorkCounts(d, 2026, '2026-12-15', d.settings, 0).rosterMissing, C.rosterMissingList(d, '2026-12-15').length);
+});
