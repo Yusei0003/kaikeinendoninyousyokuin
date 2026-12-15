@@ -809,6 +809,37 @@ th.sortable.sort-asc::after { content: '▲'; color: var(--primary); }
 th.sortable.sort-desc::after { content: '▼'; color: var(--primary); }
 th.sort-asc, th.sort-desc { background: #e8f0fe; }
 
+/* 業務の入口。名簿が入った後は見出しからいつでも開ける。 */
+.work-guide { margin-top:12px; background:#fff; border:1px solid #cddcf2; border-radius:10px; }
+.work-guide summary { color:#194f97; font-weight:700; font-size:15px; padding:9px 15px; cursor:pointer; }
+.work-guide summary span { margin-left:10px; font-size:13px; color:#52708a; font-weight:400; }
+.guide-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; padding:0 12px 12px; }
+.guide-actions button { font:inherit; font-weight:600; font-size:15px; color:#144787; background:#f3f8ff; border:1px solid #d1e1f7; border-radius:8px; padding:12px; text-align:left; cursor:pointer; }
+.guide-actions button:hover { border-color:#588cdb; background:#e7f0ff; }
+.guide-actions small { display:block; color:#50647a; font-weight:400; margin-top:3px; }
+#guide-daily button { background:#f8fafc; color:#264050; }
+#hire-pending { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.resume-query { padding:8px; border:1px solid #abbecf; border-radius:6px; width:320px; max-width:100%; margin-bottom:10px; }
+.same-person,.hire-resume-hint { background:var(--warning-bg); padding:12px; border-radius:8px; font-size:14px; border-left:4px solid #e6aa22; }
+.same-person { margin:16px 0; scroll-margin-bottom:100px; }
+.same-person button { margin-left:8px; }
+.same-person label { display:block; padding-block:10px; font-weight:600; }
+#appoint-table table { border-collapse:separate; border-spacing:0; }
+#appoint-table .table-wrap { --no-width:102px; scroll-padding-left:285px; }
+#appoint-table tr:not([class*="row-"]) { background:white; }
+#appoint-table tr > :nth-child(-n+2) { position:sticky; left:0; z-index:2; }
+#appoint-table tr > :first-child { min-width:var(--no-width); width:var(--no-width); max-width:var(--no-width); white-space:normal; overflow-wrap:anywhere; }
+#appoint-table tr > :nth-child(2) { left:var(--no-width); box-shadow:2px 0 4px #102e491c; min-width:158px; max-width:195px; white-space:normal; overflow-wrap:anywhere; }
+#appoint-table tbody tr > :nth-child(-n+2) { background:inherit; }
+#appoint-table thead tr > :nth-child(-n+2) { z-index:3; }
+#appoint-table .row-more { flex-basis:100%; }
+.row-more summary { font-size:12px; color:#475569; cursor:pointer; margin-bottom:3px; }
+@media(max-width:640px) {
+  #appoint-table .table-wrap { --no-width:62px; scroll-padding-left:168px; }
+  #appoint-table tr > :nth-child(2) { min-width:98px; max-width:105px; }
+  #appoint-table tr > :nth-child(-n+2) { padding:5px; }
+}
+
 </style>
 </head>
 <body>
@@ -823,6 +854,21 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
     <select id="global-fy" class="hidden" aria-label="対象年度"></select>
   </div>
   <div class="fy-bar"><span class="fy-bar-label">対象年度</span><div id="fy-chips" class="fy-chips"></div></div>
+  <details id="work-guide" class="work-guide">
+    <summary>業務から選ぶ <span>初めての方・担当を引き継いだ方へ</span></summary>
+    <div class="guide-actions">
+      <button data-work="roster">職員名簿をまとめて取り込む<small>人事システムから貼り付け・Excel</small></button>
+      <button data-work="manual">新しい職員を1人登録する<small>職員台帳 → 任用 → 資格取得手続き</small></button>
+      <button data-work="restore">バックアップから引き継ぐ<small>前の担当者が保存したJSONを選択</small></button>
+    </div>
+    <div class="guide-actions" id="guide-daily">
+      <button data-work="appoint">登録内容を変更する<small>氏名で検索 → 編集・任期更新</small></button>
+      <button data-work="intent">年度替わりの準備<small>任用意向 → 公募・再度の任用</small></button>
+      <button data-work="retire">退職の手続き<small>退職日・理由・手続きの確認</small></button>
+      <button data-work="home">本日確認する手続き<small>資格取得・切替予定・年間の状況</small></button>
+    </div>
+  </details>
+  <div id="hire-pending" class="banner hidden"></div>
   <div id="backup-banner" class="banner hidden"></div>
   <div id="switch-banner" class="switch-banner hidden"></div>
 </header>
@@ -939,7 +985,7 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
             <option value="canceled">取消</option>
           </select>
           <label class="checkbox-label inline"><input type="checkbox" id="appoint-issue-only"> 要確認のみ</label>
-          <button class="btn-primary" id="btn-appoint-add">任用を登録</button>
+          <button class="btn-primary" id="btn-appoint-add">台帳にいる職員の任用を登録</button>
           <button class="btn-secondary" id="btn-appoint-next" title="「再度の任用」タブで、3年目でなく本人が「希望する」職員の翌年度の任用をまとめて作ります">翌年度の任用をまとめて作成</button>
           <button class="btn-secondary" id="btn-appoint-import">任用を取り込む</button>
           <button class="btn-secondary" id="btn-appoint-export">任用一覧（様式）で書き出す</button>
@@ -1239,9 +1285,9 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
       <h2>使い方</h2>
       <ol class="help-list">
         <li><strong>はじめに</strong>：「Excel取込」で、①過去の任用一覧を古い年度から順に、②人事システムの職員名簿（性別・生年月日・採用日など）を読み込みます。画面上部の年度ボタンで対象年度を切り替えます。</li>
-        <li><strong>採用があったとき</strong>：人事システムの職員名簿を「Excel取込」で読み込むと、新規採用者が職員台帳に入り、「任用を登録」から名簿の所属・職名・採用日で任用を登録できます。</li>
+        <li><strong>採用があったとき</strong>：人事システムの職員名簿を「Excel取込」で読み込むと、新規採用者が職員台帳に入り、「台帳にいる職員の任用を登録」から名簿の所属・職名・採用日で任用を登録できます。</li>
         <li><strong>職員台帳</strong>：職員の一覧です。氏名を押すと経歴（働き始め、勤続、年度ごとの所属・職名と変更点、人事評価、応募歴）を確認できます。</li>
-        <li><strong>任用一覧</strong>（起動時の画面）：総務課の任用一覧と同じ項目で年度ごとの任用を管理します。「任用を登録」で、<strong>職員を番号・氏名・かなで検索して選ぶと、前回の任用（所属・業務内容・区分・勤務時間・報酬など）を引き継ぎ</strong>、採用方法と年目も入ります。変わったところだけ直して登録します。給料・報酬額、支給日、期末手当、年休、社会保険、雇保／退手、切替時期は<strong>判定で自動入力</strong>されます（書き換えた項目は「手入力」になり、「判定どおりにする」で戻せます）。新規採用で同じ所属・業務内容の任用があれば、その区分・勤務時間・報酬に合わせられます。所属・業務内容・就業場所は過去の入力から候補が出て、所属CDを入れると所属名も入ります。何人も続けて登録するときは「登録して続けて入力」、Ctrl＋Enterで登録できます。年度途中の延長は「任期更新」を使います。</li>
+        <li><strong>任用一覧</strong>（起動時の画面）：総務課の任用一覧と同じ項目で年度ごとの任用を管理します。「台帳にいる職員の任用を登録」で、<strong>職員を番号・氏名・かなで検索して選ぶと、前回の任用（所属・業務内容・区分・勤務時間・報酬など）を引き継ぎ</strong>、採用方法と年目も入ります。変わったところだけ直して登録します。給料・報酬額、支給日、期末手当、年休、社会保険、雇保／退手、切替時期は<strong>判定で自動入力</strong>されます（書き換えた項目は「手入力」になり、「判定どおりにする」で戻せます）。新規採用で同じ所属・業務内容の任用があれば、その区分・勤務時間・報酬に合わせられます。所属・業務内容・就業場所は過去の入力から候補が出て、所属CDを入れると所属名も入ります。何人も続けて登録するときは「登録して続けて入力」、Ctrl＋Enterで登録できます。年度途中の延長は「任期更新」を使います。</li>
         <li><strong>年目・任用意向</strong>：職員ごとに3年周期の何年目か・公募年度・勤続を確認し、本人の希望をその場で選んで入力します（再度の任用の可否は年目で判定：3年目でなければ可）（1月の再度の任用に関する通知の準備）。</li>
         <li><strong>公募職種</strong>：残らない職員・3年目の職員の職と、任用希望調査で出た新規・増員の職を整理し、公募する職種と人数をまとめます。まとめ表から採用試験を作成できます（11月の公募職種の決定）。</li>
         <li><strong>再度の任用</strong>：3年目でなく（再度の任用が可）、本人が「希望する」職員の一覧です。チェックして翌年度に登録すると、前年度の条件を引き継いだ任用がまとめてできます。社会保険・雇保／退手・切替時期・年休などは翌年度の判定で入ります。1人ずつ確かめたいときは「内容を見て登録」、登録後は「編集」で直せます（任用一覧の「翌年度の任用をまとめて作成」からも開けます）（3月の任用一覧の作成）。</li>
@@ -4873,6 +4919,7 @@ function enableSort(box, key) {
 let inlineFlow = false; // 新規採用の流れ（①職員の登録）から開いた取込画面か
 function openModal(title, bodyHtml, { wide } = {}) {
   importRoot = null;
+  document.getElementById('modal').scrollTop = 0;
   inlineFlow = false;
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = bodyHtml;
@@ -4880,6 +4927,8 @@ function openModal(title, bodyHtml, { wide } = {}) {
   document.getElementById('modal').classList.remove('hidden');
 }
 function closeModal() {
+  const interrupted = document.querySelector('#modal-body .hire-resume-hint') && pendingHires().length;
+  if (interrupted) showToast('職員台帳には登録済みです。「任用の登録を再開」から②に進めます。②の未保存の入力は残りません。');
   importRoot = null;
   document.getElementById('modal').classList.add('hidden');
   document.getElementById('modal-body').innerHTML = '';
@@ -5302,8 +5351,40 @@ function staffFields() {
 function openStaffForm(staff, afterSave, preset, opts = {}) {
   const isNew = !staff;
   openForm(opts.title || (isNew ? '職員を追加' : '職員情報を編集'), staffFields(), staff || preset || {}, (v) => {
-    if (v.number && DATA.staff.some((s) => s.number === v.number && (!staff || s.id !== staff.id))) {
-      return '<p class="error-text">同じ職員番号の職員が既に登録されています。</p>';
+    if (!searchKey(v.name)) return '<p class="error-text">氏名を入力してください。</p>';
+    const numbered = v.number && DATA.staff.find(s => searchKey(s.number) === searchKey(v.number) && s.id !== staff?.id);
+    if (numbered) {
+      const box = document.getElementById('modal-errors');
+      box.innerHTML = `<div class="same-person">同じ職員番号が既に登録されています。<br>${escapeHtml(numbered.number)}　${escapeHtml(numbered.name)}　生年月日 ${escapeHtml(numbered.birth || '未入力')}
+        ${opts.hire ? '<button type="button" class="btn-small" id="use-numbered">この職員を使う</button>' : '職員番号を確認してください。'}</div>`;
+      if (opts.hire) document.getElementById('use-numbered').onclick = () => resumeHire(numbered);
+      box.scrollIntoView({ block: 'center' });
+      return false;
+    }
+    if (isNew) {
+      const same = DATA.staff.filter(s => searchKey(s.name) === searchKey(v.name));
+      if (same.length) {
+        const signature = JSON.stringify([v.name, v.birth, v.number]);
+        const separate = document.getElementById('separate-person');
+        if (!separate?.checked || separate.dataset.signature !== signature) {
+          const box = document.getElementById('modal-errors');
+          box.innerHTML = `<div class="same-person"><strong>同じ氏名の職員が台帳にいます</strong>
+            <p>職員番号と生年月日を確かめてください。同じ方なら既存の職員を選択します。</p>
+            ${same.map((s,i) => `<p>${escapeHtml(s.name)}　番号 ${escapeHtml(s.number || '未発番')}　生年月日 ${escapeHtml(s.birth || '未入力')}
+            <button type="button" class="btn-small" data-existing="${i}">この職員を使う</button></p>`).join('')}
+            <label><input type="checkbox" id="separate-person"> 同姓同名の別人と確認したので新規登録する</label></div>`;
+          document.getElementById('separate-person').dataset.signature = signature;
+          box.querySelectorAll('[data-existing]').forEach(b => b.onclick = () => {
+            const existing = same[Number(b.dataset.existing)];
+            if (opts.hire) return resumeHire(existing);
+            closeModal();
+            if (afterSave) afterSave(existing);
+            else openStaffDetail(existing.id);
+          });
+          box.scrollIntoView({ block: 'center' });
+          return false;
+        }
+      }
     }
     let saved;
     if (isNew) {
@@ -5647,7 +5728,7 @@ function judgeHtml(j) {
  * preset：最初から入れておく値（引き継ぎで上書きしない）。opts.seq：続けて登録の何人目か
  */
 function openAppointForm(appt, preset = {}, opts = {}) {
-  if (!DATA.staff.length) { alert('先に職員台帳に職員を登録してください。'); return; }
+  if (!DATA.staff.length) { startNewHire(); return; }
   const isNew = !appt;
   const fy = currentFy();
   const S = DATA.settings;
@@ -5681,6 +5762,7 @@ function openAppointForm(appt, preset = {}, opts = {}) {
       return `${issuesHtml(warns)}<p class="hint">内容を確認のうえ、このまま保存する場合は下のボタンを押してください。</p>
         <button type="button" class="btn-secondary" id="modal-force">確認したのでこのまま保存</button>`;
     }
+    document.querySelector('.hire-resume-hint')?.remove();
     if (isNew) DATA.appointments.push(rec);
     else Object.assign(appt, rec);
     if (onSaved) onSaved(rec);
@@ -5701,7 +5783,7 @@ function openAppointForm(appt, preset = {}, opts = {}) {
     return res;
   }, {
     wide: true,
-    before: `${opts.flow ? `${hireFlowBar(2)}<p class="hint">所属・業務内容・任用期間・勤務時間・報酬を入れてください。社会保険・雇保／退手は勤務時間などから自動で判定し、次の画面（③資格取得手続）の説明に使います。</p>` : ''}<div id="carry-note"></div>`,
+    before: `${opts.flow ? `${hireFlowBar(2)}<p class="hire-resume-hint">① 職員台帳には登録済みです。途中で閉じた場合は「任用の登録を再開」から②を入力し直せます。</p><p class="hint">所属・業務内容・任用期間・勤務時間・報酬を入れてください。社会保険・雇保／退手は勤務時間などから自動で判定し、次の画面（③資格取得手続）の説明に使います。</p>` : ''}<div id="carry-note"></div>`,
     after: '<div id="judge-area"></div>',
     submitLabel: opts.flow ? '登録して ③資格取得手続へ' : isNew ? '登録する' : '保存する',
     altSubmitLabel: isNew && !opts.flow ? '登録して続けて入力' : '',
@@ -6129,16 +6211,16 @@ function renderAppointments() {
   ]);
   const dash = (v) => (v === '' || v == null ? '<span class="muted">-</span>' : escapeHtml(v));
   document.getElementById('appoint-table').innerHTML = tableHtml(
-    ['年目', '公募', '勤続', '職員番号', '区分', '氏名', '所属', '業務内容', '科目', '任用期間', '時間/週', '年休', '基礎額', '給料・報酬', '期末', '社会保険', '雇保/退手', '保育士確認', '状態', '点検', ''],
+    ['職員番号', '氏名', '年目', '公募', '勤続', '区分', '所属', '業務内容', '科目', '任用期間', '時間/週', '年休', '基礎額', '給料・報酬', '期末', '社会保険', '雇保/退手', '保育士確認', '状態', '点検', ''],
     rows.map(({ a, status, issues }) => {
       const s = staffById(a.staffId) || {};
       return `<tr class="${status === 'canceled' ? 'row-muted' : issues.some((i) => i.level === 'error') ? 'row-error' : issues.length ? 'row-warning' : ''}">
+      <td>${escapeHtml(s.number)}</td>
+      <td data-sort="${escapeHtml(s.kana || s.name || '')}">${nameLink(a.staffId)} <button class="btn-small" data-edit="${a.id}">編集</button>${s.kana ? `<br><small class="muted">${escapeHtml(s.kana)}</small>` : ''}</td>
       <td>${C.yearInServiceOf(DATA, a)}</td>
       <td>${publicRecruitCell(a)}</td>
       <td>${serviceCell(a)}</td>
-      <td>${escapeHtml(s.number)}</td>
       <td>${C.KUBUN_LABEL[C.kubunOf(a)]}</td>
-      <td data-sort="${escapeHtml(s.kana || s.name || '')}">${nameLink(a.staffId)}${s.kana ? `<br><small class="muted">${escapeHtml(s.kana)}</small>` : ''}</td>
       <td>${escapeHtml(a.dept)}${a.workplace && a.workplace !== a.dept ? `<br><small>${escapeHtml(a.workplace)}</small>` : ''}</td>
       <td>${escapeHtml(a.title)}</td>
       <td class="kamoku-cell">${kamokuCell(a)}</td>
@@ -6153,9 +6235,11 @@ function renderAppointments() {
       <td>${dash(a.hoikushiCheck)}</td>
       <td>${C.STATUS_LABEL[status]}</td>
       <td class="issues-cell">${issueBadges(issues)}${issues.length ? `<details class="issue-details"><summary>内容を見る</summary>${issuesHtml(issues)}</details>` : ''}</td>
-      <td class="actions"><button class="btn-small" data-edit="${a.id}">編集</button>
-        ${status !== 'canceled' ? `<button class="btn-small" data-renew="${a.id}">任期更新</button><button class="btn-small" data-print="${a.id}">明示書</button><button class="btn-small" data-retire-row="${a.id}">${a.retireType ? '退職の編集' : '退職'}</button>` : ''}
-        <button class="btn-danger" data-del="${a.id}">削除</button></td></tr>`;
+      <td class="actions">
+        ${status !== 'canceled' ? `<button class="btn-small" data-renew="${a.id}">任期更新</button><button class="btn-small" data-print="${a.id}">明示書</button>` : ''}
+        <details class="row-more"><summary>その他の操作</summary>
+        ${status !== 'canceled' ? `<button class="btn-small" data-retire-row="${a.id}">${a.retireType ? '退職の編集' : '退職'}</button>` : ''}
+        <button class="btn-danger" data-del="${a.id}">削除</button></details></td></tr>`;
     }),
     `${C.fyLabel(currentFy())}の任用はありません。`,
   );
@@ -6168,7 +6252,7 @@ function renderAppointments() {
   tbl.querySelectorAll('[data-retire-row]').forEach((b) => (b.onclick = () => { const a = find(b.dataset.retireRow); openRetireForm(a, { preset: { retireType: 'resign', retireDate: retireDefaultDate(a) } }); }));
   tbl.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
     const a = find(b.dataset.del);
-    if (!confirm(`${staffName(a.staffId)} の任用（${a.start}〜${a.end}）を削除しますか？\n記録を残す場合は「編集」から取消にしてください。`)) return;
+    if (!confirm(`${staffName(a.staffId)}（${a.dept}・${a.title}）の任用（${a.start}〜${a.end}）を削除しますか？\n記録を残す場合は「編集」から取消にしてください。`)) return;
     DATA.appointments = DATA.appointments.filter((x) => x.id !== a.id);
     saveData();
   }));
@@ -6430,6 +6514,61 @@ function hireFlowBar(step) {
   return `<ol class="hire-flow">${HIRE_FLOW.map((l, i) => `<li class="${i + 1 < step ? 'done' : i + 1 === step ? 'now' : ''}"><span class="hire-flow-no">${i + 1 < step ? '✓' : i + 1}</span>${l}</li>`).join('')}</ol>`;
 }
 /** ① 職員の登録から始める（職員名簿の貼り付け・Excel取込。1人だけなら手入力も可） */
+// 途中で閉じても、職員台帳を再登録せずに任用から再開できる。
+function pendingHires() {
+  const registered = new Set(DATA.appointments.filter(a => a.status !== 'canceled').map(a => a.staffId));
+  return DATA.staff.filter(st => !st.retireDate && !registered.has(st.id));
+}
+function renderGuide() {
+  const empty = !DATA.staff.length;
+  const guide = document.getElementById('work-guide');
+  if (guide.dataset.empty !== String(empty)) guide.open = empty;
+  guide.dataset.empty = String(empty);
+  document.getElementById('guide-daily').classList.toggle('hidden', empty);
+  for (const key of ['btn-appoint-add','btn-retire-global','btn-appoint-next']) {
+    document.getElementById(key).classList.toggle('hidden', empty);
+  }
+  const pending = pendingHires();
+  const el = document.getElementById('hire-pending');
+  el.classList.toggle('hidden', !pending.length);
+  el.innerHTML = pending.length ? `職員台帳に登録済みで任用のない職員が ${pending.length}人います。 <button class="btn-small">任用の登録を再開</button>` : '';
+  if (pending.length) el.querySelector('button').onclick = showPending;
+}
+function resumeHire(st) {
+  if (!st) return;
+  const defaults = C.hireDefaultsFromStaff(st, C.fiscalYearStart(currentFy()));
+  if (!pendingHires().some(x => x.id === st.id)) { openAppointForm(null, { staffId: st.id }); return; }
+  hireStep2(st, { dept: defaults.dept, deptCode: defaults.deptCode, title: defaults.title });
+}
+function showPending() {
+  const pending = pendingHires();
+  openModal('任用の登録を再開', `<p class="hint">職員台帳に登録済みです。氏名・生年月日を確認し、②任用の登録に進んでください。</p>
+    <input class="resume-query" type="search" placeholder="職員番号・氏名・かなで検索" aria-label="登録済み職員を検索">
+    <div id="resume-list"></div>`, { wide: true });
+  const input = document.querySelector('.resume-query');
+  const render = () => {
+    const list = pending.filter(st => searchKey([st.number,st.name,st.kana].join(' ')).includes(searchKey(input.value)));
+    const box = document.getElementById('resume-list');
+    box.innerHTML = tableHtml(['番号','氏名','生年月日','採用日',''], list.map((st,i) =>
+      `<tr><td>${escapeHtml(st.number || '未発番')}</td><td>${escapeHtml(st.name)}</td><td>${escapeHtml(st.birth || '未入力')}</td><td>${escapeHtml(st.hireDate || '未入力')}</td><td><button class="btn-small" data-resume="${i}">② 任用を登録</button></td></tr>`), '一致する職員がいません。');
+    box.querySelectorAll('[data-resume]').forEach(btn => btn.onclick = () => resumeHire(list[Number(btn.dataset.resume)]));
+  };
+  input.oninput = render;
+  render();
+  input.focus();
+}
+function initGuide() {
+  const guide = document.getElementById('work-guide');
+  guide.querySelectorAll('[data-work]').forEach(btn => btn.onclick = () => {
+    const job = btn.dataset.work;
+    if (job === 'manual') return startNewHireManual();
+    if (job === 'roster') return startNewHire();
+    if (job === 'restore') return document.getElementById('restore-file').click();
+    guide.open = false;
+    window.activateTab(job);
+    if (job === 'appoint') document.getElementById('appoint-search').focus();
+  });
+}
 function startNewHire() { openInlineImport('newhire'); }
 /** 取り込んだ職員のうち、任用が未登録の人（名簿の採用日を含む任用がない・採用日がなければ今後の任用がない） */
 function newHireCandidates(staffIds) {
@@ -6467,8 +6606,8 @@ function openNewHireAppoint(staffIds, note = '') {
 /** 1人だけ手で入力（① 職員のフォーム → ② 任用のフォーム → ③） */
 function startNewHireManual() {
   openStaffForm(null, (st) => setTimeout(() => hireStep2(st)), {}, {
-    title: '新規採用 ①職員の登録',
-    before: `${hireFlowBar(1)}<p class="hint">新しく採用する人を職員台帳に登録します。職員番号は人事システムで付いたら入れてください（あとで職員名簿を取り込むと照合されます）。<strong>すでに台帳にいる人（以前勤めていた人など）</strong>は、ここではなく「任用を登録」から職員を選んでください。</p>`,
+    hire: true, title: '新規採用 ①職員の登録',
+    before: `${hireFlowBar(1)}<p class="hint">新しく採用する人を職員台帳に登録します。職員番号は人事システムで付いたら入れてください（あとで職員名簿を取り込むと照合されます）。<strong>すでに台帳にいる人（以前勤めていた人など）</strong>は、ここではなく「台帳にいる職員の任用を登録」から職員を選んでください。</p>`,
     submitLabel: '登録して ②任用の登録へ',
   });
 }
@@ -6630,6 +6769,7 @@ function openHireAppointTable({ title, rows, intro, flow, note }) {
       <td><input type="date" class="bulk-in" data-k="end" value="${r.def.end || ''}"></td></tr>`;
   openModal(title, `
     ${flow ? hireFlowBar(2) : ''}
+    ${flow && pendingHires().some(s => rows.some(r => r.id === s.id)) ? '<p class="hire-resume-hint">職員台帳には登録済みです。閉じた場合は「任用の登録を再開」から②を入力し直せます。</p>' : ''}
     ${note ? `<p class="success-text">${escapeHtml(note)}</p>` : ''}
     <p class="hint">${intro || ''}</p>
     <div class="bulk-common row-actions">
@@ -6675,6 +6815,7 @@ function openHireAppointTable({ title, rows, intro, flow, note }) {
     saveData();
     initFiscalYearPicker();
     renderAll();
+    document.querySelector('.hire-resume-hint')?.remove();
     showToast(`${ids.length}人の任用を登録しました。`);
     closeModal();
     setTimeout(() => openShutokuMulti(ids, { flow: true }));
@@ -7482,7 +7623,8 @@ function openInlineImport(where) {
     <p class="hint" id="import-kind-hint"></p>`;
   openModal(def.title, `
     ${flow ? `${hireFlowBar(1)}<p class="hint">新しく採用する人を職員台帳に登録します。<strong>人事システムの職員名簿を貼り付ける</strong>か、Excel・テキストで取り込んでください（複数人まとめてできます）。取り込むと、任用が未登録の人についてそのまま ②任用の登録 に進みます。
-      <button type="button" class="btn-small" id="btn-newhire-manual">1人だけ手で入力する</button></p>` : ''}
+      </p><div class="row-actions"><button type="button" class="btn-secondary" id="btn-newhire-manual">1人だけ手で入力する</button>
+      ${pendingHires().length ? '<button class="btn-primary" id="resume-hire">任用の登録を再開</button>' : ''}</div>` : ''}
     ${def.note ? `<div class="import-source-note">${def.note}</div>` : ''}
     ${staff ? paste + fileForm : fileForm + paste}
     <div class="row-actions">
@@ -7493,6 +7635,8 @@ function openInlineImport(where) {
   importRoot = document.getElementById('modal-body');
   importState = null;
   inlineFlow = flow;
+  const resume = document.getElementById('resume-hire');
+  if (resume) resume.onclick = showPending;
   if (flow) document.getElementById('btn-newhire-manual').onclick = () => { closeModal(); setTimeout(startNewHireManual); };
   const showHint = () => {
     const k = impEl('import-kind').value;
@@ -8669,7 +8813,9 @@ function registerReappoint() {
   const picked = reappointPlans.filter((p) => ids.includes(p.draft.id));
   if (!picked.length) { alert('登録する職員にチェックを入れてください。'); return; }
   const nextFy = currentFy() + 1;
-  if (!confirm(`${picked.length}人を${C.fyLabel(nextFy)}の任用（再度の任用）として登録します。よろしいですか？`)) return;
+  const missing = picked.filter(p => !String(p.evaluation?.overall || '').trim());
+  const warning = missing.length ? `\n\n登録予定${picked.length}人のうち、評語未入力が${missing.length}人います。\n${missing.slice(0,8).map(p => staffName(p.staffId) + '（' + p.base.dept + '）').join('、')}${missing.length > 8 ? ' ほか' + (missing.length - 8) + '人' : ''}\n見直すときはキャンセルし、対象者のチェックを外すか、人事評価を入力してください。\n` : '';
+  if (!confirm(`${picked.length}人を${C.fyLabel(nextFy)}の任用（再度の任用）として登録します。${warning}このまま登録しますか？`)) return;
   for (const p of picked) DATA.appointments.push(p.draft);
   saveData();
   initFiscalYearPicker();
@@ -8748,7 +8894,7 @@ function openRetireForm(appt, opts = {}) {
   };
   const procHtml = (type) => `<div class="proc-list"><h4>退職手続き（申送事項「退職処理」）</h4>${retireProcsFor(type).map((p) =>
     `<label class="checkbox-label"><input type="checkbox" data-proc="${p.key}"${(appt.retireProcs || {})[p.key] ? ' checked' : ''}> ${escapeHtml(p.label)}</label>`).join('')}</div>`;
-  openForm(`退職の登録：${staffName(appt.staffId)}（${C.toWarekiShort(appt.start)}～${C.toWarekiShort(fullEnd)}）`, [
+  openForm(`退職の登録：${staffName(appt.staffId)}　${appt.dept}・${appt.title}（${C.toWarekiShort(appt.start)}～${C.toWarekiShort(fullEnd)}）`, [
     { key: 'retireType', label: '退職事由', type: 'select', options: Object.entries(C.RETIRE_LABEL) },
     { key: 'retireDate', label: '退職日（任期の最終日）', type: 'date', required: true, hint: '任期満了は任期の終了日。年度途中の退職は、任期の終了日をこの日に変更します' },
     { key: 'retireNote', label: '備考', type: 'textarea', full: true },
@@ -9345,6 +9491,7 @@ function renderJoukinCalc() {
 function renderAll() {
   renderFyChips();
   renderBackupBanner();
+  renderGuide();
   renderSwitchBanner();
   renderHome();
   renderStaff();
@@ -9364,6 +9511,7 @@ function renderAll() {
 function init() {
   loadData();
   initTabs();
+  initGuide();
   initFiscalYearPicker();
   document.getElementById('global-fy').addEventListener('change', (e) => { saveUi({ fy: e.target.value }); renderFyChips(); renderAll(); });
   document.getElementById('modal-close').onclick = closeModal;

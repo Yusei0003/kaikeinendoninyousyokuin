@@ -795,3 +795,34 @@ th.sortable::after { content: '⇅'; margin-left: 4px; color: #b6bec9; font-size
 th.sortable.sort-asc::after { content: '▲'; color: var(--primary); }
 th.sortable.sort-desc::after { content: '▼'; color: var(--primary); }
 th.sort-asc, th.sort-desc { background: #e8f0fe; }
+
+/* 業務の入口。名簿が入った後は見出しからいつでも開ける。 */
+.work-guide { margin-top:12px; background:#fff; border:1px solid #cddcf2; border-radius:10px; }
+.work-guide summary { color:#194f97; font-weight:700; font-size:15px; padding:9px 15px; cursor:pointer; }
+.work-guide summary span { margin-left:10px; font-size:13px; color:#52708a; font-weight:400; }
+.guide-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; padding:0 12px 12px; }
+.guide-actions button { font:inherit; font-weight:600; font-size:15px; color:#144787; background:#f3f8ff; border:1px solid #d1e1f7; border-radius:8px; padding:12px; text-align:left; cursor:pointer; }
+.guide-actions button:hover { border-color:#588cdb; background:#e7f0ff; }
+.guide-actions small { display:block; color:#50647a; font-weight:400; margin-top:3px; }
+#guide-daily button { background:#f8fafc; color:#264050; }
+#hire-pending { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.resume-query { padding:8px; border:1px solid #abbecf; border-radius:6px; width:320px; max-width:100%; margin-bottom:10px; }
+.same-person,.hire-resume-hint { background:var(--warning-bg); padding:12px; border-radius:8px; font-size:14px; border-left:4px solid #e6aa22; }
+.same-person { margin:16px 0; scroll-margin-bottom:100px; }
+.same-person button { margin-left:8px; }
+.same-person label { display:block; padding-block:10px; font-weight:600; }
+#appoint-table table { border-collapse:separate; border-spacing:0; }
+#appoint-table .table-wrap { --no-width:102px; scroll-padding-left:285px; }
+#appoint-table tr:not([class*="row-"]) { background:white; }
+#appoint-table tr > :nth-child(-n+2) { position:sticky; left:0; z-index:2; }
+#appoint-table tr > :first-child { min-width:var(--no-width); width:var(--no-width); max-width:var(--no-width); white-space:normal; overflow-wrap:anywhere; }
+#appoint-table tr > :nth-child(2) { left:var(--no-width); box-shadow:2px 0 4px #102e491c; min-width:158px; max-width:195px; white-space:normal; overflow-wrap:anywhere; }
+#appoint-table tbody tr > :nth-child(-n+2) { background:inherit; }
+#appoint-table thead tr > :nth-child(-n+2) { z-index:3; }
+#appoint-table .row-more { flex-basis:100%; }
+.row-more summary { font-size:12px; color:#475569; cursor:pointer; margin-bottom:3px; }
+@media(max-width:640px) {
+  #appoint-table .table-wrap { --no-width:62px; scroll-padding-left:168px; }
+  #appoint-table tr > :nth-child(2) { min-width:98px; max-width:105px; }
+  #appoint-table tr > :nth-child(-n+2) { padding:5px; }
+}
