@@ -25,13 +25,15 @@ function loadData() {
   }
 }
 let dataSaved = true; // 直前のブラウザへの保存が成功したか（失敗中は、画面上の登録を根拠に下書きを消さない）
-function saveData() {
+/** ブラウザへ保存する。quiet：失敗のお知らせ（alert）を出さない（呼び出し側が画面の中で知らせ、追加を取り消すとき） */
+function saveData(opts) {
+  const quiet = !!(opts && opts.quiet === true);
   let ok = true;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(DATA));
   } catch (e) {
     ok = false;
-    alert('ブラウザへの保存に失敗しました。容量不足の可能性があります。すぐにバックアップを保存してください。');
+    if (!quiet) alert('ブラウザへの保存に失敗しました。容量不足の可能性があります。すぐにバックアップを保存してください。');
   }
   dataSaved = ok;
   renderAll();
@@ -266,6 +268,20 @@ function draftTime(d) {
   const t = new Date(d.savedAt);
   return Number.isNaN(t.getTime()) ? '' : `${C.toWarekiShort(C.toISO(t))} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
 }
+/**
+ * 新規採用②の本登録がブラウザに保存できなかったときの知らせ（成功表示・③への移動はしない）。
+ * draftOk：入力を下書きに残せたか（null は下書きの対象外）。retryLabel：再試行のボタン名
+ */
+function hireSaveFailHtml(draftOk, retryLabel, count) {
+  const who = count > 1 ? `この${count}人の任用は` : 'この任用は';
+  const draftText = draftOk === true ? '入力は、この画面と<strong>この端末の下書き</strong>に残っています。'
+    : draftOk === false ? '入力はこの画面に残っています（<strong>下書きも保存できませんでした。この画面を閉じると入力は失われます</strong>）。'
+      : '入力はこの画面に残っています（閉じると入力は失われます）。';
+  return `<div class="hire-save-fail" role="alert"><strong>登録できませんでした：ブラウザへの保存に失敗しました（保存容量の不足など）。</strong>
+    <p>${who}<strong>登録していません</strong>（取り消してあります）。③資格取得手続には進みません。①職員台帳の登録はそのままです。${draftText}</p>
+    <p><strong>再試行：</strong>時間をおく、ほかのタブやウィンドウで開いているこのツールを閉じるなどしてから、下の「${escapeHtml(retryLabel)}」を押してください。登録されるのは1回分だけです。何度やっても失敗する場合は、この画面を閉じずにシステムの担当に相談してください（②の入力・下書きはJSONバックアップには入りません）。</p>
+    <button type="button" class="btn-primary" id="hire-retry">${escapeHtml(retryLabel)}</button></div>`;
+}
 /** 閉じる前の確認（入力に戻る／下書き保存して閉じる／破棄して閉じる） */
 function showCloseGuard({ save, discard, what }) {
   const body = document.getElementById('modal-body');
@@ -283,7 +299,7 @@ function showCloseGuard({ save, discard, what }) {
   box.querySelector('[data-guard="back"]').onclick = () => box.remove();
   box.querySelector('[data-guard="save"]').onclick = () => {
     if (!save()) {
-      document.getElementById('close-guard-msg').innerHTML = '<p class="error-text">下書きを保存できませんでした（ブラウザの容量不足など）。入力はこの画面に残っています。「入力に戻る」で登録を済ませるか、バックアップを保存してください。</p>';
+      document.getElementById('close-guard-msg').innerHTML = '<p class="error-text">下書きを保存できませんでした（ブラウザの保存容量の不足など）。入力はこの画面に残っています。閉じると入力は失われるので、「入力に戻る」で登録を済ませてください。なお、②の入力・下書きはJSONバックアップには入りません。</p>';
       return;
     }
     closeModal(true);
@@ -1188,6 +1204,7 @@ function openAppointForm(appt, preset = {}, opts = {}) {
   if (presetValues.type || presetValues.payType) protectedKeys.add('kubun');
   // 新規採用の②：この職員・この年度の下書きがあれば、入力した所から続ける（別の職員・別の年度の下書きは使わない）
   const hireStaffId = opts.flow && isNew ? values.staffId : '';
+  let hireGuard = null;
   let restoredDraft = null;
   let draftKey = null;
   if (hireStaffId) {
@@ -1221,19 +1238,31 @@ function openAppointForm(appt, preset = {}, opts = {}) {
       return `${issuesHtml(warns)}<p class="hint">内容を確認のうえ、このまま保存する場合は下のボタンを押してください。</p>
         <button type="button" class="btn-secondary" id="modal-force">確認したのでこのまま保存</button>`;
     }
-    document.querySelector('.hire-resume-hint')?.remove();
-    if (isNew) DATA.appointments.push(rec);
-    else Object.assign(appt, rec);
     if (hireStaffId) {
-      // 登録できたら下書きを消す。ブラウザへの保存に失敗したときは、入力を失わないよう下書きを残す
+      // 新規採用②の本登録：保存できたときだけ成功（下書きを消し ③へ）。保存に失敗したら追加を取り消し、入力と下書きを残して画面の中で知らせる
+      const prevSaved = dataSaved;
+      DATA.appointments.push(rec);
       modalGuard = null;
-      const ok = saveData();
-      if (ok) dropHireDraftKeys([draftKey, C.hireDraftKey(hireStaffId, C.fiscalYearOf(rec.start))]);
-      else saveHireDraft(hireStaffId, v, fy, draftKey);
+      if (!saveData({ quiet: true })) {
+        const i = DATA.appointments.indexOf(rec);
+        if (i >= 0) DATA.appointments.splice(i, 1);
+        dataSaved = prevSaved;
+        renderAll();
+        const key = saveHireDraft(hireStaffId, v, fy, draftKey);
+        if (key) draftKey = key;
+        modalGuard = hireGuard;
+        if (hireGuard) hireGuard.markFailed();
+        return hireSaveFailHtml(!!key, 'もう一度登録する', 1);
+      }
+      document.querySelector('.hire-resume-hint')?.remove();
+      dropHireDraftKeys([draftKey, C.hireDraftKey(hireStaffId, C.fiscalYearOf(rec.start))]);
       if (onSaved) onSaved(rec);
       showToast(`任用を登録しました（${staffName(rec.staffId)}）`);
       return undefined;
     }
+    document.querySelector('.hire-resume-hint')?.remove();
+    if (isNew) DATA.appointments.push(rec);
+    else Object.assign(appt, rec);
     if (onSaved) onSaved(rec);
     saveData();
     showToast(`${isNew ? '任用を登録しました' : '任用を更新しました'}（${staffName(rec.staffId)}）`);
@@ -1241,14 +1270,25 @@ function openAppointForm(appt, preset = {}, opts = {}) {
   };
   const next = (v) => setTimeout(() => openAppointForm(null, { start: v.start, end: v.end }, { seq: (opts.seq || 1) + 1 }), 0);
   const title = opts.flow ? `新規採用 ②任用の登録：${staffName(values.staffId)}` : isNew ? `任用を登録${opts.seq > 1 ? `（続けて登録：${opts.seq}人目）` : ''}` : `任用を編集：${staffName(appt.staffId)}`;
+  // 確認後の保存（「確認したのでこのまま保存」）と、保存に失敗したときの「もう一度登録する」
+  const bindRetry = (alt) => setTimeout(() => {
+    const again = () => {
+      const v2 = form.collect();
+      const r2 = trySave(v2, true);
+      if (r2 === undefined) { closeModal(); if (alt) next(v2); return; }
+      const box = document.getElementById('modal-errors');
+      box.innerHTML = r2;
+      box.scrollIntoView({ block: 'center' });
+      bindRetry(alt);
+    };
+    ['modal-force', 'hire-retry'].forEach((id) => { const b = document.getElementById(id); if (b) b.onclick = again; });
+    const fail = document.querySelector('#modal-errors .hire-save-fail');
+    if (fail) fail.scrollIntoView({ block: 'center' });
+  });
   form = openForm(title, fields, values, (v, { alt }) => {
     const res = trySave(v, false);
-    if (typeof res === 'string') {
-      setTimeout(() => {
-        const f = document.getElementById('modal-force');
-        if (f) f.onclick = () => { const v2 = form.collect(); if (trySave(v2, true) === undefined) { closeModal(); if (alt) next(v2); } };
-      });
-    } else if (alt) next(v);
+    if (typeof res === 'string') bindRetry(alt);
+    else if (alt) next(v);
     return res;
   }, {
     wide: true,
@@ -1565,7 +1605,8 @@ function openAppointForm(appt, preset = {}, opts = {}) {
     if (q) { q.readOnly = true; q.title = '新規採用の②では職員を変えられません（①で登録した職員）'; }
     const snap = () => JSON.stringify(form.collect());
     const baseline = snap();
-    const dirty = () => snap() !== baseline;
+    let failed = false; // 本登録の保存に失敗した後は、変更がなくても閉じる前に確かめる
+    const dirty = () => failed || snap() !== baseline;
     const saveNow = () => {
       const cur = form.collect();
       if (cur.staffId && cur.staffId !== hireStaffId) return false;
@@ -1600,8 +1641,10 @@ function openAppointForm(appt, preset = {}, opts = {}) {
         return false;
       },
       autosave: () => { if (dirty()) saveNow(); },
+      markFailed: () => { failed = true; },
     };
     modalGuard = guard;
+    hireGuard = guard;
   }
   // 新規は職員の検索欄から入力を始める（職員が決まっていれば所属から）
   setTimeout(() => {
@@ -2266,7 +2309,8 @@ function openBulkHire(exam) {
       tag: hit ? `<span class="badge">台帳にいる人</span><br><small>${escapeHtml(hit.name)}${hit.number ? `（${escapeHtml(hit.number)}）` : ''}と同一人物として登録</small>` : '<span class="badge ok">台帳に新規に追加</span>',
       def: { ...def, weeklyHours: '' },
       make: (v) => C.hireDraftFromApplicant(DATA, exam, p, v, DATA.settings),
-      after: (res) => { p.staffId = res.staff.id; p.appointmentId = res.draft.id; },
+      // 保存に失敗したときに元に戻せるよう、戻す関数を返す
+      after: (res) => { const prev = { staffId: p.staffId, appointmentId: p.appointmentId }; p.staffId = res.staff.id; p.appointmentId = res.draft.id; return () => Object.assign(p, prev); },
     };
   });
   openHireAppointTable({ title: `合格者の任用をまとめて登録：${exam.name}`, rows,
@@ -2306,12 +2350,15 @@ function openHireAppointTable({ title, rows, intro, flow, note, draftable }) {
     </div>
     <div class="table-wrap"><table class="bulk-hire"><thead><tr><th>登録</th><th>氏名</th><th>所属</th><th>職名・業務</th><th>区分</th><th>週の時間</th><th>週の日数</th><th>開始日</th><th>終了日</th></tr></thead>
       <tbody>${rows.map(rowHtml).join('')}</tbody></table></div>
+    <div id="bulk-save-error"></div>
     <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="btn-bulk-run">${flow ? 'チェックした人を登録して ③資格取得手続へ' : 'チェックした人を登録'}</button></div>`, { wide: true });
   // 新規採用の②（台帳の職員）：人ごと・年度ごとの下書きを復元し、入力のたびに残す。閉じる前に確かめる
   const rowTr = (r) => [...document.querySelectorAll('[data-bulk-row]')].find((tr) => tr.dataset.bulkRow === r.id);
   const rowVals = (tr) => Object.fromEntries([...tr.querySelectorAll('.bulk-in')].map((x) => [x.dataset.k, x.value]));
   const rowFy = (r) => (r.def.start ? C.fiscalYearOf(r.def.start) : currentFy());
   let bulkGuard = null;
+  let saveRowsNow = null; // 下書きに残す（保存できたら true）
+  let bulkFailed = false; // 本登録の保存に失敗した後は、変更がなくても閉じる前に確かめる
   if (draftable) {
     const restored = [];
     for (const r of rows) {
@@ -2326,7 +2373,7 @@ function openHireAppointTable({ title, rows, intro, flow, note, draftable }) {
     if (restored.length) document.getElementById('draft-note').innerHTML = `<div class="carry-note draft">下書きを復元しました：${restored.map(escapeHtml).join('、')}（入力した所から続けてください）</div>`;
     rows.forEach((r) => { const tr = rowTr(r); r.baseline = tr ? JSON.stringify(rowVals(tr)) : ''; });
     const dirtyRows = () => rows.filter((r) => { const tr = rowTr(r); return tr && JSON.stringify(rowVals(tr)) !== r.baseline; });
-    const saveRows = () => dirtyRows().every((r) => {
+    const saveRows = saveRowsNow = (list) => (list || dirtyRows()).every((r) => {
       const key = saveHireDraft(r.id, { ...(r.draftBase || {}), ...rowVals(rowTr(r)) }, rowFy(r), r.draftKey);
       if (key) r.draftKey = key;
       return !!key;
@@ -2339,9 +2386,9 @@ function openHireAppointTable({ title, rows, intro, flow, note, draftable }) {
     bulkGuard = {
       canClose: () => {
         const n = dirtyRows().length;
-        if (!n) return true;
+        if (!n && !bulkFailed) return true;
         showCloseGuard({
-          what: `②任用の登録の入力（${n}人分）`,
+          what: n ? `②任用の登録の入力（${n}人分）` : '②任用の登録の入力',
           save: () => { const ok = saveRows(); if (ok) showToast('下書きを保存しました。「任用の登録を再開」または職員台帳の「②任用を登録」から続けられます。'); return ok; },
           discard: () => { dropHireDraftKeys(rows.map((r) => r.draftKey)); showToast('入力を破棄しました（職員台帳の登録はそのままです）。'); },
         });
@@ -2369,19 +2416,41 @@ function openHireAppointTable({ title, rows, intro, flow, note, draftable }) {
     if (bad) { alert('所属・職名・業務、開始日・終了日（開始日以降）を入れてください。'); return; }
     if (!confirm(`${trs.length}人の任用を登録します。よろしいですか？`)) return;
     const ids = [];
+    const added = { staff: [], appts: [], undo: [] };
+    const prevSaved = dataSaved;
     for (const tr of trs) {
       const r = rows.find((x) => x.id === tr.dataset.bulkRow);
       const v = Object.fromEntries([...tr.querySelectorAll('.bulk-in')].map((x) => [x.dataset.k, x.value]));
       if (r.def.deptCode && v.dept === r.def.dept) v.deptCode = r.def.deptCode;
       const res = r.make(v);
-      if (res.isNewStaff) DATA.staff.push(res.staff);
+      if (res.isNewStaff) { DATA.staff.push(res.staff); added.staff.push(res.staff); }
       DATA.appointments.push(res.draft);
-      if (r.after) r.after(res);
+      added.appts.push(res.draft);
+      if (r.after) { const u = r.after(res); if (typeof u === 'function') added.undo.push(u); }
       ids.push(res.draft.id);
       r.registered = res.draft;
     }
     modalGuard = null;
-    const saved = saveData();
+    const saved = saveData({ quiet: true });
+    if (!saved) {
+      // 保存できなかった：今回の追加をすべて取り消し、入力・下書き・①台帳はそのまま。成功表示・③への移動はしない
+      DATA.appointments = DATA.appointments.filter((a) => !added.appts.includes(a));
+      DATA.staff = DATA.staff.filter((x) => !added.staff.includes(x));
+      added.undo.reverse().forEach((u) => u());
+      rows.forEach((r) => { delete r.registered; });
+      dataSaved = prevSaved;
+      renderAll();
+      const tried = trs.map((tr) => rows.find((x) => x.id === tr.dataset.bulkRow)).filter(Boolean);
+      const draftOk = saveRowsNow ? saveRowsNow(tried) : null;
+      bulkFailed = true;
+      // 下書きのない表（採用試験の合格者）は、閉じると入力が失われることを確かめる
+      modalGuard = bulkGuard || { canClose: () => confirm('登録できていない入力があります。閉じると、この表の入力は失われます（JSONバックアップにも入っていません）。閉じますか？'), autosave: () => {} };
+      const box = document.getElementById('bulk-save-error');
+      box.innerHTML = hireSaveFailHtml(draftOk, document.getElementById('btn-bulk-run').textContent, ids.length);
+      box.scrollIntoView({ block: 'center' });
+      document.getElementById('hire-retry').onclick = () => document.getElementById('btn-bulk-run').click();
+      return;
+    }
     if (draftable) {
       // 登録できた人の下書きを消す（ブラウザへの保存に失敗したときは残す）
       if (saved) dropHireDraftKeys(rows.filter((r) => r.registered).flatMap((r) => [r.draftKey, C.hireDraftKey(r.id, C.fiscalYearOf(r.registered.start))]));

@@ -865,3 +865,7 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
 .staff-hidden-note.muted-note { background: transparent; border-color: var(--border); color: var(--muted); }
 .roster-flow li { font-size: 13px; }
 .subtitle { font-size: 13px; }
+/* 新規採用②の本登録が保存できなかったとき */
+.hire-save-fail { background: #fdecec; border: 2px solid #f19a9a; border-left-width: 6px; border-radius: 8px; padding: 12px 14px; margin: 10px 0; font-size: 14px; }
+.hire-save-fail p { margin: 6px 0; }
+.hire-save-fail strong:first-child { color: #a11d1d; }
