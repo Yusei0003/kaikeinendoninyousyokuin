@@ -5023,13 +5023,16 @@ function scheduleQuickRefresh() {
  * 戻り値：保存できたら true（失敗のお知らせは saveData と同じ）
  */
 function saveDataQuick(refresh) {
-  let ok = true;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(DATA));
-  } catch (e) {
-    ok = false;
-    alert('ブラウザへの保存に失敗しました。容量不足の可能性があります。すぐにバックアップを保存してください。');
+  // 書き込みは saveData と同じ writeStore（別のタブが書き換えていたら上書きしない）。うまくいかなかったときは saveData と同じ知らせ・描き直し
+  const r = writeStore();
+  if (r !== 'ok') {
+    if (r === 'stale') saveBlocked = true;
+    alert(r === 'stale' ? STALE_MSG : 'ブラウザへの保存に失敗しました。容量不足の可能性があります。すぐにバックアップを保存してください。');
+    dataSaved = false;
+    renderAll();
+    return false;
   }
+  const ok = true;
   dataSaved = ok;
   Object.keys(TAB_RENDERERS).forEach((t) => staleTabs.add(t));
   headerStale = true;
