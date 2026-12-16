@@ -84,11 +84,20 @@
     const day = String(d.getDate()).padStart(2, '0');
     return `${y}-${m}-${day}`;
   }
+  // 同じ日付の文字列を何度も読むので、読んだ結果（時刻の数値）を覚えておく。返すのは毎回新しい Date（呼び出し側が変更しても影響しない）
+  const isoCache = new Map();
   function parseISO(s) {
-    if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-    const [y, m, d] = s.split('-').map(Number);
-    const dt = new Date(y, m - 1, d);
-    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+    if (!s || typeof s !== 'string') return null;
+    const hit = isoCache.get(s);
+    if (hit !== undefined) return hit === null ? null : new Date(hit);
+    let dt = null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      const [y, m, d] = s.split('-').map(Number);
+      dt = new Date(y, m - 1, d);
+      if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) dt = null;
+    }
+    if (isoCache.size > 20000) isoCache.clear();
+    isoCache.set(s, dt ? dt.getTime() : null);
     return dt;
   }
   function diffDays(a, b) {
@@ -194,9 +203,60 @@
    * 任用の判定
    * ------------------------------------------------------------ */
   function appointmentsOfStaff(data, staffId) {
+    const idx = scopedStaffIndex(data);
+    if (idx) return (idx.get(staffId) || []).slice();
     return data.appointments
       .filter((a) => a.staffId === staffId)
       .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  }
+  /*
+   * 職員ごとの任用の索引：画面を描く・一覧を作るなど、データを変えない計算の間だけ使う（終わったら捨てる）。
+   * 任用が多いと「その職員の任用を探す」を何千回も繰り返すため。計算の途中で任用の数が変わったら使わない。
+   */
+  let staffIndexScope = null;
+  function scopedStaffIndex(data) {
+    const sc = staffIndexScope;
+    return sc && sc.data === data && sc.apps === data.appointments && sc.len === data.appointments.length ? sc.byStaff : null;
+  }
+  function scopedStaffOfId(data) {
+    const sc = staffIndexScope;
+    return scopedStaffIndex(data) ? sc.staffOfId : null;
+  }
+  function withStaffIndex(data, fn) {
+    if (!data || !Array.isArray(data.appointments) || (staffIndexScope && staffIndexScope.data === data)) return fn();
+    const byStaff = new Map();
+    const staffOfId = new Map(); // 任用ID → 職員ID
+    for (const a of data.appointments) {
+      let l = byStaff.get(a.staffId);
+      if (!l) byStaff.set(a.staffId, (l = []));
+      l.push(a);
+      staffOfId.set(a.id, a.staffId);
+    }
+    for (const l of byStaff.values()) l.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    const prev = staffIndexScope;
+    staffIndexScope = { data, apps: data.appointments, len: data.appointments.length, byStaff, staffOfId };
+    try { return fn(); } finally { staffIndexScope = prev; }
+  }
+  /**
+   * 1件だけ差し替えた仮のデータ（tmp：data の任用から rec と同じIDを除いて rec を足したもの）の索引を、
+   * data の索引から作る（その職員の分だけ作り直す）。data の索引がなければ、そのまま計算する。
+   */
+  function withDerivedIndex(data, tmp, rec, fn) {
+    const base = scopedStaffIndex(data);
+    if (!base) return fn();
+    const ofId = scopedStaffOfId(data);
+    // 写しは作らず、変わった職員の分だけを上に重ねる（ほかの職員は data の索引をそのまま使う）
+    const over = new Map();
+    // 同じIDの任用が別の職員の下にあれば（職員を変えた編集）、そこから外す
+    const was = ofId.get(rec.id);
+    if (was != null && was !== rec.staffId) over.set(was, (base.get(was) || []).filter((a) => a.id !== rec.id));
+    over.set(rec.staffId, (base.get(rec.staffId) || []).filter((a) => a.id !== rec.id).concat([rec])
+      .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0)));
+    const byStaff = { get: (sid) => (over.has(sid) ? over.get(sid) : base.get(sid)) };
+    const staffOfId = { get: (id) => (id === rec.id ? rec.staffId : ofId.get(id)) };
+    const prev = staffIndexScope;
+    staffIndexScope = { data: tmp, apps: tmp.appointments, len: tmp.appointments.length, byStaff, staffOfId };
+    try { return fn(); } finally { staffIndexScope = prev; }
   }
 
   /** 条件付採用期間の終了日（原文確認前の設定値ベース） */
@@ -327,7 +387,8 @@
     let cur = appt;
     for (;;) {
       if (parseISO(cur[key])) return { date: cur[key], estimated: false, manual: true, source: 'manual' };
-      const prev = list.find((a) => a.end === addDaysISO(cur.start, -1));
+      const dayBefore = addDaysISO(cur.start, -1);
+      const prev = list.find((a) => a.end === dayBefore);
       if (!prev) break;
       cur = prev;
     }
@@ -534,13 +595,20 @@
     return true;
   }
   /** その月の勤務を要する日（fromISO 以降に限ることもできる） */
+  // 月ごとの勤務を要する日は、年・月・年末年始の設定だけで決まるので、1回計算したら覚えておく（同じ月を何千回も数えない）
+  const workableDaysCache = new Map();
   function workableDays(y, m, settings, fromISO) {
-    const out = [];
-    for (let d = new Date(y, m - 1, 1); d.getMonth() === m - 1; d.setDate(d.getDate() + 1)) {
-      const iso = toISO(d);
-      if ((!fromISO || iso >= fromISO) && isWorkableDay(iso, settings)) out.push(iso);
+    const key = `${y}-${m}-${(settings || DEFAULT_SETTINGS).yearEndExcluded ? 1 : 0}`;
+    let all = workableDaysCache.get(key);
+    if (!all) {
+      all = [];
+      for (let d = new Date(y, m - 1, 1); d.getMonth() === m - 1; d.setDate(d.getDate() + 1)) {
+        const iso = toISO(d);
+        if (isWorkableDay(iso, settings)) all.push(iso);
+      }
+      workableDaysCache.set(key, all);
     }
-    return out;
+    return fromISO ? all.filter((iso) => iso >= fromISO) : all.slice();
   }
   /**
    * 必要日数（退職手当では「職員みなし日数」）：n≧20なら18日、n＜20なら18−(20−n)。
@@ -1336,6 +1404,9 @@
    */
   function appointmentAutoValues(data, rec, settings) {
     const tmp = { ...data, appointments: data.appointments.filter((a) => a.id !== rec.id).concat([rec]) };
+    return withDerivedIndex(data, tmp, rec, () => appointmentAutoValuesOn(tmp, rec, settings));
+  }
+  function appointmentAutoValuesOn(tmp, rec, settings) {
     const md = (iso) => { const d = parseISO(iso); return d ? `${d.getMonth() + 1}/${d.getDate()}` : ''; };
     const out = { payAmount: calcPay(rec, settings), payDay: expectedPayDay(rec) || null, bonus: bonusEligibility(rec, settings) || null };
     out.commuteDay = out.payDay;
@@ -3470,6 +3541,16 @@
     decodeText, splitCsvLine, parseDelimitedText,
     normalizeHeader, detectColumns, excelValueToISO, parseFiscalYear, parseGender, rowsToRecords, findStaff,
   };
+  api.withStaffIndex = withStaffIndex;
+  api.unindexed = {};
+  // 重い集計（全職員の任用をたどるもの）は、職員ごとの任用の索引を使って計算する（結果は同じ）
+  ['switchAlerts', 'buildNextYearPlan', 'homeWorkCounts', 'yearEndView', 'recruitNeeds', 'newHireShutokuList', 'missingEvaluations',
+    'shokaiTargets', 'buildShokaiFiles', 'ninyoIchiranRows', 'planShokaiReplies', 'fiscalYearSummary', 'expiringAppointments'].forEach((name) => {
+    const f = api[name];
+    if (typeof f !== 'function') return;
+    api.unindexed[name] = f; // 索引を使わない元の計算（結果が同じことのテスト用）
+    api[name] = (...args) => withStaffIndex(args[0], () => f(...args));
+  });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

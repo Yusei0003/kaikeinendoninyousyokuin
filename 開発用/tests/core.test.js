@@ -1469,3 +1469,54 @@ test('ホームの次の作業：実際の未処理の数を数える', () => {
   d.staff[0].rosterMissing = { at: '2026-12-10' };
   assert.strictEqual(C.homeWorkCounts(d, 2026, '2026-12-15', d.settings, 0).rosterMissing, C.rosterMissingList(d, '2026-12-15').length);
 });
+
+test('速くするための索引：職員ごとの任用の索引を使っても、使わないときと結果が同じ', () => {
+  // 架空のデータ：フル・パート、年度の切れ目なし・途切れ・公募・所属替え・取消・勤続開始日の入力・人事システムの在職期間
+  const d = baseData();
+  const add = (o) => d.appointments.push(appt(o));
+  for (let i = 0; i < 40; i++) {
+    const sid = `x${i}`;
+    d.staff.push({ id: sid, number: String(50000 + i), name: `架空${i}`, hireDate: i % 5 === 0 ? '2023-04-01' : '' });
+    const type = i % 3 === 0 ? 'full' : 'part';
+    const payType = type === 'full' ? 'monthly' : ['monthly', 'hourly', 'daily'][i % 3];
+    for (const y of [2023, 2024, 2025, 2026]) {
+      if (i % 7 === 0 && y === 2024) continue; // 途切れ
+      const start = i % 11 === 0 && y === 2026 ? '2026-10-01' : `${y}-04-01`;
+      add({ staffId: sid, type, payType, start, end: `${y + 1}-03-31`, fiscalYear: y, dept: `課${i % 4}`, weeklyHours: type === 'full' ? 38.75 : 20 + (i % 10), yearInService: '', serviceStart: i === 13 && y === 2026 ? '2020-04-01' : '' });
+    }
+    if (i % 9 === 0) add({ staffId: sid, type, payType, start: '2026-10-01', end: '2027-03-31', fiscalYear: 2026, dept: '所属替え' });
+    if (i % 13 === 0) add({ staffId: sid, type, payType, start: '2026-04-01', end: '2027-03-31', fiscalYear: 2026, status: 'canceled' });
+    d.evaluations.push({ id: `e${i}`, staffId: sid, fiscalYear: 2026, wish: i % 4 ? 'yes' : '', overall: i % 2 ? 'B' : '', items: {} });
+  }
+  d.staff[3].employment = [{ kubun: 'full', start: '2022-04-01', end: '' }];
+  const S = d.settings;
+  const noIds = (x) => JSON.stringify(x, (k, v) => (k === 'id' || k === 'createdAt' ? undefined : v));
+  // 1件ずつの計算（勤続・判定値）
+  for (const a of d.appointments) {
+    assert.deepStrictEqual(C.withStaffIndex(d, () => C.serviceStartOf(d, a)), C.serviceStartOf(d, a));
+    assert.deepStrictEqual(C.withStaffIndex(d, () => C.serviceStartOf(d, a, true)), C.serviceStartOf(d, a, true));
+    assert.deepStrictEqual(C.withStaffIndex(d, () => C.appointmentAutoValues(d, a, S)), C.appointmentAutoValues(d, a, S));
+  }
+  // 職員を変えた編集（同じIDの任用が別の職員の下に移る）
+  const moved = { ...d.appointments[5], staffId: 'x20' };
+  assert.deepStrictEqual(C.withStaffIndex(d, () => C.appointmentAutoValues(d, moved, S)), C.appointmentAutoValues(d, moved, S));
+  // 集計（いくつかの日付で）
+  for (const today of ['2026-04-01', '2026-09-15', '2026-12-16', '2027-03-20']) {
+    assert.strictEqual(noIds(C.switchAlerts(d, today, S)), noIds(C.unindexed.switchAlerts(d, today, S)), `switchAlerts ${today}`);
+    assert.strictEqual(noIds(C.homeWorkCounts(d, 2026, today, S, 0)), noIds(C.unindexed.homeWorkCounts(d, 2026, today, S, 0)), `homeWorkCounts ${today}`);
+  }
+  assert.strictEqual(noIds(C.buildNextYearPlan(d, 2026, S)), noIds(C.unindexed.buildNextYearPlan(d, 2026, S)));
+  assert.strictEqual(noIds(C.recruitNeeds(d, 2026, S)), noIds(C.unindexed.recruitNeeds(d, 2026, S)));
+  assert.strictEqual(noIds(C.yearEndView(d, 2027, '2026-12-16', S)), noIds(C.unindexed.yearEndView(d, 2027, '2026-12-16', S)));
+  // 勤務を要する日の覚え：結果を変更しても次の結果に影響しない
+  const w = C.workableDays(2026, 12, S);
+  w.push('x');
+  assert.ok(!C.workableDays(2026, 12, S).includes('x'));
+  assert.deepStrictEqual(C.workableDays(2026, 12, S, '2026-12-20'), C.workableDays(2026, 12, S).filter((x) => x >= '2026-12-20'));
+  // 日付の読み取りの覚え：返した日付を変えても次に影響しない
+  const p1 = C.parseISO('2026-12-16');
+  p1.setDate(1);
+  assert.strictEqual(C.toISO(C.parseISO('2026-12-16')), '2026-12-16');
+  assert.strictEqual(C.parseISO('2026-02-30'), null);
+  assert.strictEqual(C.parseISO('2026-02-30'), null);
+});

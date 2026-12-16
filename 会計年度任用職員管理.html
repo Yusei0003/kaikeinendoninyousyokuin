@@ -1500,11 +1500,20 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     const day = String(d.getDate()).padStart(2, '0');
     return `${y}-${m}-${day}`;
   }
+  // 同じ日付の文字列を何度も読むので、読んだ結果（時刻の数値）を覚えておく。返すのは毎回新しい Date（呼び出し側が変更しても影響しない）
+  const isoCache = new Map();
   function parseISO(s) {
-    if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-    const [y, m, d] = s.split('-').map(Number);
-    const dt = new Date(y, m - 1, d);
-    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+    if (!s || typeof s !== 'string') return null;
+    const hit = isoCache.get(s);
+    if (hit !== undefined) return hit === null ? null : new Date(hit);
+    let dt = null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      const [y, m, d] = s.split('-').map(Number);
+      dt = new Date(y, m - 1, d);
+      if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) dt = null;
+    }
+    if (isoCache.size > 20000) isoCache.clear();
+    isoCache.set(s, dt ? dt.getTime() : null);
     return dt;
   }
   function diffDays(a, b) {
@@ -1610,9 +1619,60 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
    * 任用の判定
    * ------------------------------------------------------------ */
   function appointmentsOfStaff(data, staffId) {
+    const idx = scopedStaffIndex(data);
+    if (idx) return (idx.get(staffId) || []).slice();
     return data.appointments
       .filter((a) => a.staffId === staffId)
       .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  }
+  /*
+   * 職員ごとの任用の索引：画面を描く・一覧を作るなど、データを変えない計算の間だけ使う（終わったら捨てる）。
+   * 任用が多いと「その職員の任用を探す」を何千回も繰り返すため。計算の途中で任用の数が変わったら使わない。
+   */
+  let staffIndexScope = null;
+  function scopedStaffIndex(data) {
+    const sc = staffIndexScope;
+    return sc && sc.data === data && sc.apps === data.appointments && sc.len === data.appointments.length ? sc.byStaff : null;
+  }
+  function scopedStaffOfId(data) {
+    const sc = staffIndexScope;
+    return scopedStaffIndex(data) ? sc.staffOfId : null;
+  }
+  function withStaffIndex(data, fn) {
+    if (!data || !Array.isArray(data.appointments) || (staffIndexScope && staffIndexScope.data === data)) return fn();
+    const byStaff = new Map();
+    const staffOfId = new Map(); // 任用ID → 職員ID
+    for (const a of data.appointments) {
+      let l = byStaff.get(a.staffId);
+      if (!l) byStaff.set(a.staffId, (l = []));
+      l.push(a);
+      staffOfId.set(a.id, a.staffId);
+    }
+    for (const l of byStaff.values()) l.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    const prev = staffIndexScope;
+    staffIndexScope = { data, apps: data.appointments, len: data.appointments.length, byStaff, staffOfId };
+    try { return fn(); } finally { staffIndexScope = prev; }
+  }
+  /**
+   * 1件だけ差し替えた仮のデータ（tmp：data の任用から rec と同じIDを除いて rec を足したもの）の索引を、
+   * data の索引から作る（その職員の分だけ作り直す）。data の索引がなければ、そのまま計算する。
+   */
+  function withDerivedIndex(data, tmp, rec, fn) {
+    const base = scopedStaffIndex(data);
+    if (!base) return fn();
+    const ofId = scopedStaffOfId(data);
+    // 写しは作らず、変わった職員の分だけを上に重ねる（ほかの職員は data の索引をそのまま使う）
+    const over = new Map();
+    // 同じIDの任用が別の職員の下にあれば（職員を変えた編集）、そこから外す
+    const was = ofId.get(rec.id);
+    if (was != null && was !== rec.staffId) over.set(was, (base.get(was) || []).filter((a) => a.id !== rec.id));
+    over.set(rec.staffId, (base.get(rec.staffId) || []).filter((a) => a.id !== rec.id).concat([rec])
+      .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0)));
+    const byStaff = { get: (sid) => (over.has(sid) ? over.get(sid) : base.get(sid)) };
+    const staffOfId = { get: (id) => (id === rec.id ? rec.staffId : ofId.get(id)) };
+    const prev = staffIndexScope;
+    staffIndexScope = { data: tmp, apps: tmp.appointments, len: tmp.appointments.length, byStaff, staffOfId };
+    try { return fn(); } finally { staffIndexScope = prev; }
   }
 
   /** 条件付採用期間の終了日（原文確認前の設定値ベース） */
@@ -1743,7 +1803,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     let cur = appt;
     for (;;) {
       if (parseISO(cur[key])) return { date: cur[key], estimated: false, manual: true, source: 'manual' };
-      const prev = list.find((a) => a.end === addDaysISO(cur.start, -1));
+      const dayBefore = addDaysISO(cur.start, -1);
+      const prev = list.find((a) => a.end === dayBefore);
       if (!prev) break;
       cur = prev;
     }
@@ -1950,13 +2011,20 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return true;
   }
   /** その月の勤務を要する日（fromISO 以降に限ることもできる） */
+  // 月ごとの勤務を要する日は、年・月・年末年始の設定だけで決まるので、1回計算したら覚えておく（同じ月を何千回も数えない）
+  const workableDaysCache = new Map();
   function workableDays(y, m, settings, fromISO) {
-    const out = [];
-    for (let d = new Date(y, m - 1, 1); d.getMonth() === m - 1; d.setDate(d.getDate() + 1)) {
-      const iso = toISO(d);
-      if ((!fromISO || iso >= fromISO) && isWorkableDay(iso, settings)) out.push(iso);
+    const key = `${y}-${m}-${(settings || DEFAULT_SETTINGS).yearEndExcluded ? 1 : 0}`;
+    let all = workableDaysCache.get(key);
+    if (!all) {
+      all = [];
+      for (let d = new Date(y, m - 1, 1); d.getMonth() === m - 1; d.setDate(d.getDate() + 1)) {
+        const iso = toISO(d);
+        if (isWorkableDay(iso, settings)) all.push(iso);
+      }
+      workableDaysCache.set(key, all);
     }
-    return out;
+    return fromISO ? all.filter((iso) => iso >= fromISO) : all.slice();
   }
   /**
    * 必要日数（退職手当では「職員みなし日数」）：n≧20なら18日、n＜20なら18−(20−n)。
@@ -2752,6 +2820,9 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
    */
   function appointmentAutoValues(data, rec, settings) {
     const tmp = { ...data, appointments: data.appointments.filter((a) => a.id !== rec.id).concat([rec]) };
+    return withDerivedIndex(data, tmp, rec, () => appointmentAutoValuesOn(tmp, rec, settings));
+  }
+  function appointmentAutoValuesOn(tmp, rec, settings) {
     const md = (iso) => { const d = parseISO(iso); return d ? `${d.getMonth() + 1}/${d.getDate()}` : ''; };
     const out = { payAmount: calcPay(rec, settings), payDay: expectedPayDay(rec) || null, bonus: bonusEligibility(rec, settings) || null };
     out.commuteDay = out.payDay;
@@ -4886,6 +4957,16 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     decodeText, splitCsvLine, parseDelimitedText,
     normalizeHeader, detectColumns, excelValueToISO, parseFiscalYear, parseGender, rowsToRecords, findStaff,
   };
+  api.withStaffIndex = withStaffIndex;
+  api.unindexed = {};
+  // 重い集計（全職員の任用をたどるもの）は、職員ごとの任用の索引を使って計算する（結果は同じ）
+  ['switchAlerts', 'buildNextYearPlan', 'homeWorkCounts', 'yearEndView', 'recruitNeeds', 'newHireShutokuList', 'missingEvaluations',
+    'shokaiTargets', 'buildShokaiFiles', 'ninyoIchiranRows', 'planShokaiReplies', 'fiscalYearSummary', 'expiringAppointments'].forEach((name) => {
+    const f = api[name];
+    if (typeof f !== 'function') return;
+    api.unindexed[name] = f; // 索引を使わない元の計算（結果が同じことのテスト用）
+    api[name] = (...args) => withStaffIndex(args[0], () => f(...args));
+  });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -5796,7 +5877,8 @@ function renderHomeEntry(procsCount) {
   }
   document.querySelectorAll('#home-entry [data-entry], #home-next [data-entry]').forEach((b) => (b.onclick = () => homeAction(b.dataset.entry)));
 }
-function renderHome() {
+function renderHome() { return C.withStaffIndex(DATA, renderHomeBody); }
+function renderHomeBody() {
   const t = todayISO();
   const procs = upcomingProcedures(t, 90); // 次の作業と一覧で同じものを使う（2回数えない）
   renderHomeEntry(procs.length);
@@ -6016,7 +6098,8 @@ function openStaffForm(staff, afterSave, preset, opts = {}) {
     return undefined;
   }, { before: opts.before || '', submitLabel: opts.submitLabel || '保存する' });
 }
-function renderStaff() {
+function renderStaff() { return C.withStaffIndex(DATA, renderStaffBody); }
+function renderStaffBody() {
   const q = document.getElementById('staff-search').value.trim().replace(/[\s　]/g, '');
   const t = todayISO();
   const fy = currentFy();
@@ -6911,7 +6994,8 @@ function serviceCell(a) {
   const mark = ss.source === 'jinji' ? '<small class="muted" title="人事システムの任用（在職期間）から">人</small>' : ss.source === 'roster' ? '<small class="muted" title="職員名簿の採用日から通算">名</small>' : ss.estimated ? '<small class="muted" title="3年周期の年目から推定">推</small>' : '';
   return `<span title="${ss.date}から${ss.source === 'roster' ? '（名簿の採用日から）' : ss.estimated ? '（推定）' : ''}">${y === 0 ? '初年' : `${y}年`}${mark}</span>`;
 }
-function renderAppointments() {
+function renderAppointments() { return C.withStaffIndex(DATA, renderAppointmentsBody); }
+function renderAppointmentsBody() {
   const rows = filteredAppointments();
   // 基準日の表示と、基準日時点の人数（区分別）
   const asOf = appointAsOf();
@@ -7020,7 +7104,8 @@ function printConditions(appt) {
 /* ------------------------------------------------------------
  * 人事評価
  * ------------------------------------------------------------ */
-function renderEvaluations() {
+function renderEvaluations() { return C.withStaffIndex(DATA, renderEvaluationsBody); }
+function renderEvaluationsBody() {
   const fy = currentFy();
   const missingOnly = document.getElementById('eval-missing-only').checked;
   const seen = new Map();
@@ -9101,7 +9186,8 @@ function upsertIntent(staffId, fy, patch, refresh) {
 }
 
 /* ---------- 年目・任用意向 ---------- */
-function renderIntent() {
+function renderIntent() { return C.withStaffIndex(DATA, renderIntentBody); }
+function renderIntentBody() {
   const fy = currentFy();
   const asOf = C.defaultAsOf(fy, todayISO());
   document.getElementById('intent-title').textContent = `${fyShort(fy)}年度の職員：年目・再度の任用の可否・本人の希望（${C.formatDateJa(asOf)}時点）`;
@@ -9519,7 +9605,39 @@ function recruitGroups(items) {
   }
   return [...map.values()].sort((a, b) => String(a.deptCode || '').localeCompare(String(b.deptCode || '')) || String(a.dept).localeCompare(String(b.dept), 'ja'));
 }
-function renderRecruit() {
+/** 公募職種のまとめ（職種・人数・採用試験）。判断を変えたときはここだけ描き直す */
+function renderRecruitSummary(nextFy, auto, manual) {
+  const groups = recruitGroups(auto.concat(manual));
+  const undecided = auto.concat(manual).filter((x) => x.decision === '').length;
+  document.getElementById('recruit-summary').innerHTML = (undecided ? `<p class="warn-text">判断が「未定」の職が${undecided}件あります。</p>` : '') + tableHtml(
+    ['所属', '業務内容', '区分', '時間/週', '募集人数', '内訳', '採用試験'],
+    groups.map((g, i) => {
+      const examName = `${C.fyLabel(nextFy)} ${g.dept} ${g.title} 採用選考`;
+      const exists = DATA.exams.find((e) => e.name === examName);
+      return `<tr><td>${escapeHtml(g.dept)}</td><td>${escapeHtml(g.title)}</td><td>${C.KUBUN_LABEL[g.kubun] || ''}</td><td>${[...g.hours].map(escapeHtml).join('・')}</td>
+        <td><strong>${g.count}人</strong></td>
+        <td><small>${g.sources.map((s) => (s.kind === 'auto' ? `${escapeHtml(staffName(s.appt.staffId))}の後任` : `新規・増員${s.count}人`)).join('、')}</small></td>
+        <td>${exists ? `<button class="btn-small" data-goto-exam="${exists.id}">作成済み（開く）</button>` : `<button class="btn-small" data-make-exam="${i}">採用試験を作成</button>`}</td></tr>`;
+    }),
+    '公募する職はありません。',
+  );
+  const panel = document.getElementById('recruit-summary');
+  panel.querySelectorAll('[data-make-exam]').forEach((b) => (b.onclick = () => {
+    const g = groups[Number(b.dataset.makeExam)];
+    const exam = {
+      id: C.uid('ex'), name: `${C.fyLabel(nextFy)} ${g.dept} ${g.title} 採用選考`, method: 'selection', dept: g.dept, title: g.title,
+      type: g.kubun === 'full' ? 'full' : 'part', positions: g.count, stages: ['書類', '面接'], status: 'open', note: '公募職種の整理から作成',
+    };
+    DATA.exams.push(exam);
+    selectedExamId = exam.id;
+    saveData();
+    window.activateTab('exam');
+    showToast('採用試験を作成しました。募集期間・試験日を入力してください。');
+  }));
+  panel.querySelectorAll('[data-goto-exam]').forEach((b) => (b.onclick = () => { selectedExamId = b.dataset.gotoExam; renderExams(); window.activateTab('exam'); }));
+}
+function renderRecruit() { return C.withStaffIndex(DATA, renderRecruitBody); }
+function renderRecruitBody() {
   const fy = currentFy();
   const { nextFy, auto, manual } = recruitItems(fy);
   document.getElementById('recruit-title').textContent = `${fyShort(nextFy)}年度に公募する職種の整理（${fyShort(fy)}年度の職員から）`;
@@ -9540,25 +9658,19 @@ function renderRecruit() {
       <td class="actions"><button class="btn-small" data-rp-edit="${x.key}">編集</button><button class="btn-danger" data-rp-del="${x.key}">削除</button></td></tr>`),
     '新規・増員の職はありません。「新規・増員の職を追加」から登録します。',
   );
-  const groups = recruitGroups(auto.concat(manual));
-  const undecided = auto.concat(manual).filter((x) => x.decision === '').length;
-  document.getElementById('recruit-summary').innerHTML = (undecided ? `<p class="warn-text">判断が「未定」の職が${undecided}件あります。</p>` : '') + tableHtml(
-    ['所属', '業務内容', '区分', '時間/週', '募集人数', '内訳', '採用試験'],
-    groups.map((g, i) => {
-      const examName = `${C.fyLabel(nextFy)} ${g.dept} ${g.title} 採用選考`;
-      const exists = DATA.exams.find((e) => e.name === examName);
-      return `<tr><td>${escapeHtml(g.dept)}</td><td>${escapeHtml(g.title)}</td><td>${C.KUBUN_LABEL[g.kubun] || ''}</td><td>${[...g.hours].map(escapeHtml).join('・')}</td>
-        <td><strong>${g.count}人</strong></td>
-        <td><small>${g.sources.map((s) => (s.kind === 'auto' ? `${escapeHtml(staffName(s.appt.staffId))}の後任` : `新規・増員${s.count}人`)).join('、')}</small></td>
-        <td>${exists ? `<button class="btn-small" data-goto-exam="${exists.id}">作成済み（開く）</button>` : `<button class="btn-small" data-make-exam="${i}">採用試験を作成</button>`}</td></tr>`;
-    }),
-    '公募する職はありません。',
-  );
+  renderRecruitSummary(nextFy, auto, manual);
   const panel = document.getElementById('panel-recruit');
   panel.querySelectorAll('[data-dec]').forEach((s) => (s.onchange = () => {
     if (s.dataset.kind === 'auto') DATA.recruitDecisions[s.dataset.dec] = { ...(DATA.recruitDecisions[s.dataset.dec] || {}), decision: s.value };
     else DATA.recruitPositions.find((r) => r.id === s.dataset.dec).decision = s.value;
-    saveData();
+    // その行の色と、下のまとめ（職種・人数）だけ直す（表全体は描き直さない）
+    saveDataQuick(() => {
+      const tr = s.closest('tr');
+      if (tr) { tr.classList.toggle('row-warning', s.value === ''); tr.classList.toggle('row-muted', s.value === 'none'); }
+      const it = recruitItems(fy);
+      renderRecruitSummary(it.nextFy, it.auto, it.manual);
+      staleTabs.delete('recruit');
+    });
   }));
   panel.querySelectorAll('[data-rp-edit]').forEach((b) => (b.onclick = () => openRecruitForm(DATA.recruitPositions.find((r) => r.id === b.dataset.rpEdit))));
   panel.querySelectorAll('[data-rp-del]').forEach((b) => (b.onclick = () => {
@@ -9566,19 +9678,6 @@ function renderRecruit() {
     DATA.recruitPositions = DATA.recruitPositions.filter((r) => r.id !== b.dataset.rpDel);
     saveData();
   }));
-  panel.querySelectorAll('[data-make-exam]').forEach((b) => (b.onclick = () => {
-    const g = groups[Number(b.dataset.makeExam)];
-    const exam = {
-      id: C.uid('ex'), name: `${C.fyLabel(nextFy)} ${g.dept} ${g.title} 採用選考`, method: 'selection', dept: g.dept, title: g.title,
-      type: g.kubun === 'full' ? 'full' : 'part', positions: g.count, stages: ['書類', '面接'], status: 'open', note: '公募職種の整理から作成',
-    };
-    DATA.exams.push(exam);
-    selectedExamId = exam.id;
-    saveData();
-    window.activateTab('exam');
-    showToast('採用試験を作成しました。募集期間・試験日を入力してください。');
-  }));
-  panel.querySelectorAll('[data-goto-exam]').forEach((b) => (b.onclick = () => { selectedExamId = b.dataset.gotoExam; renderExams(); window.activateTab('exam'); }));
 }
 function openRecruitForm(pos) {
   const nextFy = currentFy() + 1;
@@ -9615,7 +9714,8 @@ function exportRecruit() {
 
 /* ---------- 再度の任用 ---------- */
 let reappointPlans = [];
-function renderReappoint() {
+function renderReappoint() { return C.withStaffIndex(DATA, renderReappointBody); }
+function renderReappointBody() {
   const fy = currentFy();
   const nextFy = fy + 1;
   document.getElementById('reappoint-title').textContent = `${fyShort(nextFy)}年度の再度の任用の一覧（${fyShort(fy)}年度の職員から）`;
@@ -9710,7 +9810,8 @@ const RETIRE_PROCS = [
   { key: 'rishoku', label: '離職票の作成・送付（59歳以上の退職者のみ）' },
 ];
 function retireProcsFor(type) { return RETIRE_PROCS.filter((p) => type !== 'expiry' || !p.resignOnly); }
-function renderRetire() {
+function renderRetire() { return C.withStaffIndex(DATA, renderRetireBody); }
+function renderRetireBody() {
   const fy = currentFy();
   const nextFy = fy + 1;
   document.getElementById('retire-title').textContent = `${fyShort(fy)}年度の職員の退職・残留（${fyShort(nextFy)}年度に残るか）`;
@@ -9909,7 +10010,8 @@ function yeTrackerHtml(n, tr, which) {
     ${tableHtml(head, rows, isRetire ? (tr.type === 'newHire' ? '4月1日の新規採用者（3月31日まで任用のなかった職員）はいません（翌年度の任用の登録から挙がります）。' : '3月31日で任期満了・退職となる職員はいません（「退職・残留」の入力から挙がります）。') : '対象の課がありません（任用・意向・公募職種の入力から自動で挙がります。「課を追加」でも追加できます）。')}
   </div>`;
 }
-function renderYearEnd() {
+function renderYearEnd() { return C.withStaffIndex(DATA, renderYearEndBody); }
+function renderYearEndBody() {
   const fy = currentFy();
   const target = fy + 1;
   ensureYearEndSaved(target);
