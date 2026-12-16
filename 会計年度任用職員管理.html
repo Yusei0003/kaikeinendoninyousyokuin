@@ -883,6 +883,19 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
 .hire-save-fail p { margin: 6px 0; }
 .hire-save-fail strong:first-child { color: #a11d1d; }
 
+/*
+ * タブの切替を速く：使える端末（Chrome・Edge 85 以降）では、隠れているタブを消さずに「描画を省略」した状態で持ち、
+ * 前の配置の計算を残す（タブに戻ったときに大きな表を計算し直さない）。隠れているタブは高さ0で、検索（Ctrl＋F）・Tab移動の対象外。
+ */
+@supports (content-visibility: hidden) {
+  .tab-panel { display: block; }
+  .tab-panel:not(.active) { content-visibility: hidden; contain-intrinsic-size: none; }
+}
+@supports (content-visibility: hidden) {
+  /* 裏で配置を計算するときだけ一瞬使う（高さ0・はみ出しを切るので画面には出ない） */
+  .tab-panel.warm-layout:not(.active) { content-visibility: visible; height: 0; overflow: clip; visibility: hidden; }
+}
+
 </style>
 </head>
 <body>
@@ -4996,6 +5009,7 @@ function activeTab() { const b = document.querySelector('.tab-btn.active'); retu
 function refreshStaleTab(tab) {
   if (!staleTabs.has(tab)) return;
   staleTabs.delete(tab);
+  laidOut.delete(tab); // 描き直したので、配置の計算もし直す
   const f = TAB_RENDERERS[tab];
   if (f) f();
 }
@@ -5019,13 +5033,34 @@ function isTyping() {
   const ae = document.activeElement;
   return !!(ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit'].includes(ae.type))));
 }
+/*
+ * 隠れているタブの配置の計算も、手が空いているときに1回しておく（高さ0・見えない状態で計算し、結果を残す）。
+ * 使える端末（content-visibility に対応）だけ。描き直したタブは計算し直す。
+ */
+const CAN_KEEP_LAYOUT = !!(window.CSS && CSS.supports && CSS.supports('content-visibility', 'hidden'));
+const laidOut = new Set();
+function layoutHiddenTab(tab) {
+  const panel = document.getElementById(`panel-${tab}`);
+  if (!panel) return;
+  panel.classList.add('warm-layout');
+  const last = panel.lastElementChild;
+  if (last) void last.offsetHeight; // ここで中身の配置を計算させる
+  panel.classList.remove('warm-layout');
+  laidOut.add(tab);
+}
 function warmNext() {
   warmTimer = null;
   if (!document.getElementById('modal').classList.contains('hidden') || isTyping()) { scheduleWarm(1500); return; }
   const cur = activeTab();
-  const tab = WARM_ORDER.find((t) => t !== cur && staleTabs.has(t));
+  let tab = WARM_ORDER.find((t) => t !== cur && staleTabs.has(t));
+  let job = 'render';
+  if (!tab && CAN_KEEP_LAYOUT) { tab = WARM_ORDER.find((t) => t !== cur && !laidOut.has(t)); job = 'layout'; }
   if (!tab) return;
-  const run = () => { refreshStaleTab(tab); scheduleWarm(150); };
+  const run = () => {
+    if (job === 'render') refreshStaleTab(tab);
+    else if (activeTab() !== tab && !staleTabs.has(tab)) layoutHiddenTab(tab);
+    scheduleWarm(150);
+  };
   if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 1500 }); else run();
 }
 // 操作中は裏の描き直しを後回しにする
@@ -5179,27 +5214,40 @@ function compareSortValues(x, y) {
   return String(x).localeCompare(String(y), 'ja', { numeric: true });
 }
 /** 表の見出しを押して並べ替えられるようにする（表を描いた後に呼ぶ） */
-function enableSort(box, key) {
+/** 並べ替えの状態（表ごと）に合わせた行の順。見出しが変わっていたら並べ替えを解除する */
+function sortedRows(original, key, ths) {
+  const st = sortState[key];
+  if (st && (!ths[st.col] || (st.label && sortLabel(ths[st.col]) !== st.label))) { delete sortState[key]; saveSortState(); return original; }
+  if (!st || !ths[st.col].textContent.trim()) return original;
+  const sign = st.dir === 'desc' ? -1 : 1;
+  const rows = original.map((tr, i) => ({ tr, i, v: sortValueOf(tr.cells[st.col]) }));
+  rows.sort((a, b) => {
+    // 空欄は昇順・降順とも一番下
+    if (a.v == null || b.v == null) return (a.v == null) - (b.v == null) || a.i - b.i;
+    return sign * compareSortValues(a.v, b.v) || a.i - b.i;
+  });
+  return rows.map((r) => r.tr);
+}
+/**
+ * 表の見出しを押して並べ替えられるようにする（表を描いた後に呼ぶ）。
+ * opts.original：元の並びの行（少しずつ描く表で、まだ表に入っていない行も含める）。opts.presorted：行はもう並べ替え済み
+ */
+function enableSort(box, key, opts = {}) {
   const table = box && box.querySelector('table');
   if (!table) return;
   const ths = [...table.querySelectorAll('thead th')];
   const tbody = table.tBodies[0];
-  const original = [...tbody.rows];
-  const apply = () => {
+  const original = opts.original || [...tbody.rows];
+  const apply = (move = true) => {
     const st = sortState[key];
     ths.forEach((th, i) => {
       th.classList.toggle('sort-asc', !!st && st.col === i && st.dir === 'asc');
       th.classList.toggle('sort-desc', !!st && st.col === i && st.dir === 'desc');
     });
-    if (!st || st.col >= ths.length || !ths[st.col].classList.contains('sortable')) { original.forEach((tr) => tbody.appendChild(tr)); return; }
-    const sign = st.dir === 'desc' ? -1 : 1;
-    const rows = original.map((tr, i) => ({ tr, i, v: sortValueOf(tr.cells[st.col]) }));
-    rows.sort((a, b) => {
-      // 空欄は昇順・降順とも一番下
-      if (a.v == null || b.v == null) return (a.v == null) - (b.v == null) || a.i - b.i;
-      return sign * compareSortValues(a.v, b.v) || a.i - b.i;
-    });
-    rows.forEach((r) => tbody.appendChild(r.tr));
+    if (!move) return;
+    const frag = document.createDocumentFragment();
+    sortedRows(original, key, ths).forEach((tr) => frag.appendChild(tr));
+    tbody.appendChild(frag);
   };
   ths.forEach((th, i) => {
     if (!th.textContent.trim()) return; // 操作ボタンの列は並べ替えない
@@ -5218,7 +5266,74 @@ function enableSort(box, key) {
   // 列が入れ替わった（見出しが違う）ときは並べ替えを解除する
   const st = sortState[key];
   if (st && (!ths[st.col] || (st.label && sortLabel(ths[st.col]) !== st.label))) { delete sortState[key]; saveSortState(); }
-  apply();
+  apply(!opts.presorted);
+}
+/*
+ * 大きな表を少しずつ描く：行は画面の外でまとめて組み立て（並べ替えの状態も先に反映）、最初の行だけすぐ表示し、
+ * 残りは画面の描画の合間に追加する。列の幅は最初の行で決めて固定し、追加のたびに表全体の幅を計算し直さない。
+ */
+const progressiveSeq = new WeakMap();
+function renderTableProgressive(box, headers, rowsHtml, { sortKey, emptyText, first = 40, chunk = 60, onDone } = {}) {
+  const seq = (progressiveSeq.get(box) || 0) + 1;
+  progressiveSeq.set(box, seq);
+  // 隠れているタブの中では大きさを測らない（測ると、省略している配置の計算をさせてしまう）
+  const panel = box.closest('.tab-panel');
+  const shown = () => !panel || panel.classList.contains('active');
+  const visible = shown();
+  // 描き直しの途中で表が短くなって画面の位置（スクロール）が上に飛ばないよう、描き終わるまで前の高さを保つ
+  const prevH = visible ? box.offsetHeight : 0;
+  if (prevH) box.style.minHeight = `${prevH}px`;
+  // 表の中のスクロール位置も保つ（編集して保存した後に、表のいちばん上に戻らないように）
+  const prevWrap = visible ? box.querySelector('.table-wrap') : null;
+  const prevRows = prevWrap ? prevWrap.querySelectorAll('tbody tr').length : 0;
+  const prevScroll = prevWrap ? { top: prevWrap.scrollTop, left: prevWrap.scrollLeft, rowH: prevRows ? (prevWrap.scrollHeight / (prevRows + 1)) : 0, view: prevWrap.clientHeight } : null;
+  const finish = () => { box.style.minHeight = ''; if (onDone) onDone(); };
+  if (!rowsHtml.length) { box.innerHTML = tableHtml(headers, [], emptyText); finish(); return; }
+  box.innerHTML = `<div class="table-wrap"><table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
+  const table = box.querySelector('table');
+  const tbody = table.tBodies[0];
+  const tpl = document.createElement('template');
+  tpl.innerHTML = `<table><tbody>${rowsHtml.join('')}</tbody></table>`;
+  const original = [...tpl.content.querySelector('tbody').rows];
+  const ths = [...table.querySelectorAll('thead th')];
+  const order = sortKey ? sortedRows(original, sortKey, ths) : original;
+  const put = (from, to) => {
+    const frag = document.createDocumentFragment();
+    for (let i = from; i < to; i++) if (order[i].parentNode !== tbody) frag.appendChild(order[i]);
+    tbody.appendChild(frag);
+  };
+  // 前にスクロールしていた位置までの行は、最初にまとめて出す
+  // 検索・絞り込みで行が大きく変わったときは先頭から（編集・1件の削除など、行数がほぼ同じときだけ位置を戻す）
+  const keepScroll = prevScroll && Math.abs(order.length - prevRows) <= 2;
+  const need = keepScroll && prevScroll.top > 0 && prevScroll.rowH > 0 ? Math.ceil((prevScroll.top + prevScroll.view) / prevScroll.rowH) + 10 : 0;
+  const firstCount = Math.min(order.length, Math.max(first, need));
+  put(0, firstCount);
+  if (sortKey) enableSort(box, sortKey, { original, presorted: true });
+  const wrap = box.querySelector('.table-wrap');
+  if (keepScroll && wrap) { wrap.scrollTop = prevScroll.top; wrap.scrollLeft = prevScroll.left; }
+  let i = firstCount;
+  let locked = false;
+  const lockWidths = () => {
+    // 見えているときだけ（隠れているタブでは幅を測らない）
+    if (locked || !shown() || !table.offsetWidth) return;
+    locked = true;
+    const ws = ths.map((th) => th.getBoundingClientRect().width);
+    ths.forEach((th, k) => { th.style.width = `${Math.ceil(ws[k])}px`; });
+    table.style.tableLayout = 'fixed';
+    table.style.width = `${Math.ceil(ws.reduce((a, b) => a + b, 0))}px`;
+  };
+  const step = () => {
+    if (progressiveSeq.get(box) !== seq) return; // 描き直しが始まったらやめる
+    lockWidths();
+    const end = Math.min(order.length, i + chunk);
+    put(i, end);
+    i = end;
+    if (i < order.length) requestAnimationFrame(() => setTimeout(step, 0));
+    else finish();
+  };
+  // 最初の行を先に画面に出してから（次の描画の後で）、残りを足していく
+  if (i < order.length) requestAnimationFrame(() => setTimeout(step, 0));
+  else { requestAnimationFrame(lockWidths); finish(); }
 }
 
 /* ------------------------------------------------------------
@@ -5922,7 +6037,7 @@ function renderStaff() {
     const all = document.getElementById('staff-show-all');
     if (all) all.onclick = () => { document.getElementById('staff-fy-only').checked = false; renderStaff(); };
   }
-  document.getElementById('staff-table').innerHTML = tableHtml(
+  renderTableProgressive(document.getElementById('staff-table'),
     ['番号', '氏名', 'ふりがな', '性別', '生年月日', '採用日', `${C.fyLabel(fy)}の所属・職名`, '働き始め', '勤続', '任用年度数', '直近の評価', ''],
     list.map((s) => {
       const appts = C.appointmentsOfStaff(DATA, s.id).filter((a) => a.status !== 'canceled');
@@ -5942,15 +6057,17 @@ function renderStaff() {
         <td>${evs[0] ? `${C.fyLabel(Number(evs[0].fiscalYear))}：${escapeHtml(evs[0].overall || '—')}` : '<span class="muted">—</span>'}</td>
         <td class="actions">${resume.has(s.id) ? `<button class="btn-small btn-primary" data-hire-resume="${s.id}">${resume.get(s.id).draft ? '②任用の登録を再開' : '②任用を登録'}</button>` : ''}<button class="btn-small" data-detail="${s.id}">経歴</button><button class="btn-small" data-edit="${s.id}">編集</button><button class="btn-danger" data-del="${s.id}">削除</button></td></tr>`;
     }),
-    !DATA.staff.length ? '職員が登録されていません。「職員を追加」または「Excel取込」から登録してください。'
-      : found.hidden.length ? `${C.fyLabel(fy)}に任用のある職員には該当する人がいません（上の「全員を表示」で、ほかの年度の職員・退職者も探せます）。` : '該当する職員がいません。',
+    { sortKey: 'staff', emptyText: !DATA.staff.length ? '職員が登録されていません。「職員を追加」または「Excel取込」から登録してください。'
+      : found.hidden.length ? `${C.fyLabel(fy)}に任用のある職員には該当する人がいません（上の「全員を表示」で、ほかの年度の職員・退職者も探せます）。` : '該当する職員がいません。' },
   );
+  // 行のボタンは表全体で1つの受け口にする（まだ表示していない行にも効く）
   const tbl = document.getElementById('staff-table');
-  tbl.querySelectorAll('[data-hire-resume]').forEach((b) => (b.onclick = () => resumeHire(staffById(b.dataset.hireResume))));
-  enableSort(tbl, 'staff');
-  tbl.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => openStaffForm(staffById(b.dataset.edit))));
-  tbl.querySelectorAll('[data-detail]').forEach((b) => (b.onclick = () => openStaffDetail(b.dataset.detail)));
-  tbl.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
+  tbl.onclick = (e) => {
+    const b = e.target.closest('button[data-hire-resume], button[data-edit], button[data-detail], button[data-del]');
+    if (!b || !tbl.contains(b)) return;
+    if (b.dataset.hireResume) { resumeHire(staffById(b.dataset.hireResume)); return; }
+    if (b.dataset.edit) { openStaffForm(staffById(b.dataset.edit)); return; }
+    if (b.dataset.detail) { openStaffDetail(b.dataset.detail); return; }
     const s = staffById(b.dataset.del);
     const n = DATA.appointments.filter((a) => a.staffId === s.id).length + DATA.evaluations.filter((e) => e.staffId === s.id).length;
     if (!confirm(`${s.name} を削除しますか？${n ? `\n任用・評価の記録${n}件もあわせて削除されます。` : ''}`)) return;
@@ -5960,7 +6077,7 @@ function renderStaff() {
     DATA.applicants.forEach((a) => { if (a.staffId === s.id) a.staffId = null; });
     saveData();
     showToast('削除しました。');
-  }));
+  };
 }
 /** 氏名のリンク（押すと経歴を開く） */
 function nameLink(staffId, label) {
@@ -6820,7 +6937,8 @@ function renderAppointments() {
     ['任期満了（この日より前に終了）', `${new Set(fyAll.filter((a) => C.appointmentStatus(a, asOf) === 'ended').map((a) => a.staffId)).size}人`],
   ]);
   const dash = (v) => (v === '' || v == null ? '<span class="muted">-</span>' : escapeHtml(v));
-  document.getElementById('appoint-table').innerHTML = tableHtml(
+  // 大きな表なので、最初の行をすぐ出し、残りは描画の合間に足す（並べ替えの状態は先に反映）
+  renderTableProgressive(document.getElementById('appoint-table'),
     ['職員番号', '氏名', '年目', '公募', '勤続', '区分', '所属', '業務内容', '科目', '任用期間', '時間/週', '年休', '基礎額', '給料・報酬', '期末', '社会保険', '雇保/退手', '保育士確認', '状態', '点検', ''],
     rows.map(({ a, status, issues }) => {
       const s = staffById(a.staffId) || {};
@@ -6851,21 +6969,26 @@ function renderAppointments() {
         ${status !== 'canceled' ? `<button class="btn-small" data-retire-row="${a.id}">${a.retireType ? '退職の編集' : '退職'}</button>` : ''}
         <button class="btn-danger" data-del="${a.id}">削除</button></details></td></tr>`;
     }),
-    `${C.fyLabel(currentFy())}の任用はありません。`,
+    { sortKey: 'appoint', emptyText: `${C.fyLabel(currentFy())}の任用はありません。` },
   );
+  // 行のボタンは表全体で1つの受け口にする（行ごとに付けない。まだ表示していない行にも効く）
   const tbl = document.getElementById('appoint-table');
-  enableSort(tbl, 'appoint');
   const find = (id) => DATA.appointments.find((a) => a.id === id);
-  tbl.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => openAppointForm(find(b.dataset.edit))));
-  tbl.querySelectorAll('[data-renew]').forEach((b) => (b.onclick = () => openRenewForm(find(b.dataset.renew))));
-  tbl.querySelectorAll('[data-print]').forEach((b) => (b.onclick = () => printConditions(find(b.dataset.print))));
-  tbl.querySelectorAll('[data-retire-row]').forEach((b) => (b.onclick = () => { const a = find(b.dataset.retireRow); openRetireForm(a, { preset: { retireType: 'resign', retireDate: retireDefaultDate(a) } }); }));
-  tbl.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
-    const a = find(b.dataset.del);
-    if (!confirm(`${staffName(a.staffId)}（${a.dept}・${a.title}）の任用（${a.start}〜${a.end}）を削除しますか？\n記録を残す場合は「編集」から取消にしてください。`)) return;
-    DATA.appointments = DATA.appointments.filter((x) => x.id !== a.id);
-    saveData();
-  }));
+  tbl.onclick = (e) => {
+    const b = e.target.closest('button[data-edit], button[data-renew], button[data-print], button[data-retire-row], button[data-del]');
+    if (!b || !tbl.contains(b)) return;
+    const d = b.dataset;
+    if (d.edit) openAppointForm(find(d.edit));
+    else if (d.renew) openRenewForm(find(d.renew));
+    else if (d.print) printConditions(find(d.print));
+    else if (d.retireRow) { const a = find(d.retireRow); openRetireForm(a, { preset: { retireType: 'resign', retireDate: retireDefaultDate(a) } }); }
+    else if (d.del) {
+      const a = find(d.del);
+      if (!confirm(`${staffName(a.staffId)}（${a.dept}・${a.title}）の任用（${a.start}〜${a.end}）を削除しますか？\n記録を残す場合は「編集」から取消にしてください。`)) return;
+      DATA.appointments = DATA.appointments.filter((x) => x.id !== a.id);
+      saveData();
+    }
+  };
 }
 function printConditions(appt) {
   const s = staffById(appt.staffId) || {};
@@ -9019,7 +9142,7 @@ function renderIntent() {
   }
   const rows = all.filter((x) => (filter === 'missing' ? !x.ev || !x.ev.wish : filter === 'third' ? x.pfy === fy + 1 : true));
   const sel = (sid, key, cur, labels) => `<select class="result-select intent-select${cur ? '' : ' empty'}" data-intent="${sid}" data-key="${key}">${Object.entries(labels).map(([v, l]) => `<option value="${v}"${(cur || '') === v ? ' selected' : ''}>${v === '' ? l || '未入力' : l}</option>`).join('')}</select>`;
-  document.getElementById('intent-table').innerHTML = tableHtml(
+  renderTableProgressive(document.getElementById('intent-table'),
     ['氏名', '所属・業務内容', '3年周期', '公募年度', '勤続', '人事評価', '再度の任用の可否', '本人の希望・退職の意向', `${fyShort(fy + 1)}年度の見込み`],
     rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}" data-intent-row="${a.staffId}">
       <td data-sort="${escapeHtml((staffById(a.staffId) || {}).kana || staffName(a.staffId))}">${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}<br><small class="muted">${escapeHtml(a.title)}・${C.KUBUN_LABEL[C.kubunOf(a)]}</small></td>
@@ -9030,12 +9153,11 @@ function renderIntent() {
       <td>${eligCell(a)}</td>
       <td>${sel(a.staffId, 'wish', ev && ev.wish, { '': '未回答', yes: '希望する', no: '希望しない' }).replace('class="result-select intent-select', `class="result-select intent-select ${wishClass(ev && ev.wish)}`)}${wishSourceHtml(ev)}${ev && ev.retireIntent ? `<div class="retire-flag"><span class="badge warn">退職の意向あり</span>${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `<small class="retire-text" title="${escapeHtml(ev.retireText)}">${escapeHtml(ev.retireText)}</small>` : ''}</div>` : ev && ev.retiredMark ? '<div class="retire-flag"><span class="badge warn" title="人事評価の一覧の評価欄が「退職」">評価「退職」</span></div>' : ''}</td>
       <td class="intent-status">${statusBadge(st)}</td></tr>`),
-    all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。`,
+    { sortKey: 'intent', emptyText: all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。` },
   );
   const box = document.getElementById('intent-table');
-  enableSort(box, 'intent');
   // 選んだら、その行の見込みと上の人数だけ直す（表全体は描き直さない。数百人の表でもすぐ反映する）
-  box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => {
+  const onWish = (s) => {
     const sid = s.dataset.intent;
     const patch = s.dataset.key === 'wish' ? { wish: s.value, wishSource: { via: '手入力', at: new Date().toISOString() } } : { [s.dataset.key]: s.value };
     upsertIntent(sid, fy, patch, () => {
@@ -9050,8 +9172,8 @@ function renderIntent() {
       intentSummary();
       staleTabs.delete('intent');
     });
-  }));
-  box.querySelectorAll('[data-cycle-staff]').forEach((sel) => (sel.onchange = () => {
+  };
+  const onCycle = (sel) => {
     const sid = sel.dataset.cycleStaff;
     const res = C.setCycleYear(DATA, sid, fy, Number(sel.value), null, DATA.settings);
     if (!res.changed) return;
@@ -9063,8 +9185,17 @@ function renderIntent() {
     const next = (upd.length ? `　翌年度以降の任用も直しました：${upd.join('、')}。` : '')
       + (skip.length ? `　※手で入れた年目のため変えていません：${skip.join('、')}。任用一覧で確認してください。` : '');
     showToast(`${staffName(sid)}：${fyShort(fy)}年度の年目を ${res.from || '-'}年目 → ${res.to}年目 に直しました。${next}`);
-  }));
-  box.querySelectorAll('[data-eval-open]').forEach((b) => (b.onclick = () => openEvalForm(b.dataset.evalOpen, fy)));
+  };
+  // 表全体で1つの受け口（まだ表示していない行にも効く）
+  box.onchange = (e) => {
+    const t = e.target;
+    if (t.matches('.intent-select')) onWish(t);
+    else if (t.matches('[data-cycle-staff]')) onCycle(t);
+  };
+  box.onclick = (e) => {
+    const b = e.target.closest('button[data-eval-open]');
+    if (b && box.contains(b)) openEvalForm(b.dataset.evalOpen, fy);
+  };
 }
 /** 本人の希望をどこから入れたか（照会の回答なら、その日付と所属の備考） */
 function wishSourceHtml(ev) {

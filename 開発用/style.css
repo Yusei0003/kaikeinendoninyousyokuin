@@ -869,3 +869,16 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
 .hire-save-fail { background: #fdecec; border: 2px solid #f19a9a; border-left-width: 6px; border-radius: 8px; padding: 12px 14px; margin: 10px 0; font-size: 14px; }
 .hire-save-fail p { margin: 6px 0; }
 .hire-save-fail strong:first-child { color: #a11d1d; }
+
+/*
+ * タブの切替を速く：使える端末（Chrome・Edge 85 以降）では、隠れているタブを消さずに「描画を省略」した状態で持ち、
+ * 前の配置の計算を残す（タブに戻ったときに大きな表を計算し直さない）。隠れているタブは高さ0で、検索（Ctrl＋F）・Tab移動の対象外。
+ */
+@supports (content-visibility: hidden) {
+  .tab-panel { display: block; }
+  .tab-panel:not(.active) { content-visibility: hidden; contain-intrinsic-size: none; }
+}
+@supports (content-visibility: hidden) {
+  /* 裏で配置を計算するときだけ一瞬使う（高さ0・はみ出しを切るので画面には出ない） */
+  .tab-panel.warm-layout:not(.active) { content-visibility: visible; height: 0; overflow: clip; visibility: hidden; }
+}
