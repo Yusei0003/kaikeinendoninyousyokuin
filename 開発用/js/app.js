@@ -124,6 +124,31 @@ function refreshHeaderIfStale() {
   renderFyChips();
   renderSwitchBanner();
 }
+/*
+ * 手が空いているときに、ほかのタブを1つずつ裏で描き直しておく（タブを開いたときにすぐ出るように）。
+ * クリック・キー入力があったら後回しにし、入力の画面（モーダル）が開いている間や文字の入力中は行わない。
+ */
+const WARM_ORDER = ['appoint', 'staff', 'home', 'intent', 'retire', 'reappoint', 'yearend', 'eval', 'recruit', 'exam', 'kamoku', 'settings', 'law'];
+let warmTimer = null;
+function scheduleWarm(delay = 1500) {
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(warmNext, delay);
+}
+function isTyping() {
+  const ae = document.activeElement;
+  return !!(ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit'].includes(ae.type))));
+}
+function warmNext() {
+  warmTimer = null;
+  if (!document.getElementById('modal').classList.contains('hidden') || isTyping()) { scheduleWarm(1500); return; }
+  const cur = activeTab();
+  const tab = WARM_ORDER.find((t) => t !== cur && staleTabs.has(t));
+  if (!tab) return;
+  const run = () => { refreshStaleTab(tab); scheduleWarm(150); };
+  if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 1500 }); else run();
+}
+// 操作中は裏の描き直しを後回しにする
+['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { if (warmTimer) scheduleWarm(1500); }, true));
 let quickTimer = null;
 /** 操作が落ち着いたら（0.9秒）、今の画面の残りと画面上部のお知らせを描き直す（入力中の画面が開いているときは閉じてから） */
 function scheduleQuickRefresh() {
@@ -131,10 +156,10 @@ function scheduleQuickRefresh() {
   quickTimer = setTimeout(() => {
     if (!document.getElementById('modal').classList.contains('hidden')) return;
     // 文字・日付などを入力中なら、描き直して入力を消さないよう、入力が終わるまで待つ
-    const ae = document.activeElement;
-    if (ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit'].includes(ae.type)))) { scheduleQuickRefresh(); return; }
+    if (isTyping()) { scheduleQuickRefresh(); return; }
     refreshHeaderIfStale();
     refreshStaleTab(activeTab());
+    scheduleWarm();
   }, 900);
 }
 /**
@@ -342,6 +367,8 @@ function closeModal(force) {
   importRoot = null;
   document.getElementById('modal').classList.add('hidden');
   document.getElementById('modal-body').innerHTML = '';
+  // 閉じたら、待っていた今のタブをすぐ描き直す（画面上部のお知らせは少し後）
+  refreshStaleTab(activeTab());
   if (staleTabs.size || headerStale) scheduleQuickRefresh();
   return true;
 }
@@ -4147,9 +4174,8 @@ function renderIntent() {
     const sid = sel.dataset.cycleStaff;
     const res = C.setCycleYear(DATA, sid, fy, Number(sel.value), null, DATA.settings);
     if (!res.changed) return;
-    saveData();
     const y = window.scrollY;
-    renderAll();
+    saveData(); // 今のタブ（年目・任用意向）だけ描き直す
     window.scrollTo(0, y);
     const upd = (res.updatedNext || []).map((x) => `${fyShort(x.fy)}年度 ${x.from}年目→${x.to}年目${x.method === 'public' ? '（公募）' : ''}`);
     const skip = (res.skippedNext || []).map((x) => `${fyShort(x.fy)}年度（${x.year}年目のまま）`);
@@ -5310,27 +5336,19 @@ function renderJoukinCalc() {
 /* ------------------------------------------------------------
  * 初期化
  * ------------------------------------------------------------ */
+/**
+ * 描き直し。見えているもの（画面上部と今のタブ）だけ描き直し、ほかのタブは開いたときに描き直す。
+ * 入力の画面（モーダル）が開いている間は今のタブも待ち、閉じたときに描き直す（保存のたびに15画面を描き直さない）
+ */
 function renderAll() {
-  staleTabs.clear();
+  Object.keys(TAB_RENDERERS).forEach((t) => staleTabs.add(t));
   headerStale = false;
   renderFyChips();
   renderBackupBanner();
   renderGuide();
   renderSwitchBanner();
-  renderHome();
-  renderStaff();
-  renderAppointments();
-  renderEvaluations();
-  renderExams();
-  renderLaws();
-  renderIntent();
-  renderRecruit();
-  renderReappoint();
-  renderRetire();
-  renderYearEnd();
-  renderKamoku();
-  renderJoukinCalc();
-  renderSalaryTables();
+  if (document.getElementById('modal').classList.contains('hidden')) refreshStaleTab(activeTab());
+  scheduleWarm();
 }
 function init() {
   loadData();
@@ -5365,8 +5383,10 @@ function init() {
   document.getElementById('btn-appoint-import').onclick = () => openInlineImport('appoint');
   document.getElementById('btn-appoint-next').onclick = () => window.activateTab('reappoint');
   document.getElementById('appoint-asof-today').onclick = () => { document.getElementById('appoint-asof').value = ''; renderAppointments(); };
-  ['appoint-search', 'appoint-status-filter', 'appoint-kubun-filter', 'appoint-asof', 'appoint-issue-only'].forEach((id) => {
-    document.getElementById(id).addEventListener('input', renderAppointments);
+  // 検索欄は入力が止まってから（0.25秒）描き直す。プルダウン・日付・チェックは変えたとき1回だけ（今までは input と change で2回描き直していた）
+  let appointSearchTimer = null;
+  document.getElementById('appoint-search').addEventListener('input', () => { clearTimeout(appointSearchTimer); appointSearchTimer = setTimeout(renderAppointments, 250); });
+  ['appoint-status-filter', 'appoint-kubun-filter', 'appoint-asof', 'appoint-issue-only'].forEach((id) => {
     document.getElementById(id).addEventListener('change', renderAppointments);
   });
   document.getElementById('btn-appoint-export').onclick = openAppointExport;
@@ -5396,7 +5416,8 @@ function init() {
   document.getElementById('retire-filter').onchange = renderRetire;
   document.getElementById('btn-retire-export').onclick = exportRetire;
   document.getElementById('btn-yearend-reset').onclick = resetYearEndDates;
-  document.getElementById('kamoku-search').oninput = renderKamoku;
+  let kamokuSearchTimer = null;
+  document.getElementById('kamoku-search').oninput = () => { clearTimeout(kamokuSearchTimer); kamokuSearchTimer = setTimeout(renderKamoku, 200); };
   document.getElementById('btn-kamoku-add').onclick = () => openKamokuForm(null);
   document.getElementById('btn-kamoku-copy').onclick = copyKamokuFromPrev;
   document.getElementById('btn-kamoku-export').onclick = exportKamoku;
