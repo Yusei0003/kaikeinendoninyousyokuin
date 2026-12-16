@@ -39,6 +39,66 @@ function saveData(opts) {
   renderAll();
   return ok;
 }
+/* ------------------------------------------------------------
+ * 素早い保存：チェックボックスなどの1か所の変更で、全タブ（15画面）を描き直さない。
+ * 保存したら今の画面だけ描き直し、ほかのタブは開いたときに描き直す（データの持ち方・計算は変えない）。
+ * ------------------------------------------------------------ */
+const TAB_RENDERERS = {
+  home: () => { renderHome(); renderJoukinCalc(); }, staff: () => renderStaff(), appoint: () => renderAppointments(), eval: () => renderEvaluations(),
+  exam: () => renderExams(), law: () => renderLaws(), intent: () => renderIntent(), recruit: () => renderRecruit(), reappoint: () => renderReappoint(),
+  retire: () => renderRetire(), yearend: () => renderYearEnd(), kamoku: () => renderKamoku(), settings: () => renderSalaryTables(),
+};
+const staleTabs = new Set();
+let headerStale = false;
+function activeTab() { const b = document.querySelector('.tab-btn.active'); return b ? b.dataset.tab : ''; }
+/** そのタブが古ければ描き直す */
+function refreshStaleTab(tab) {
+  if (!staleTabs.has(tab)) return;
+  staleTabs.delete(tab);
+  const f = TAB_RENDERERS[tab];
+  if (f) f();
+}
+function refreshHeaderIfStale() {
+  if (!headerStale) return;
+  headerStale = false;
+  renderFyChips();
+  renderSwitchBanner();
+}
+let quickTimer = null;
+/** 操作が落ち着いたら（0.9秒）、今の画面の残りと画面上部のお知らせを描き直す（入力中の画面が開いているときは閉じてから） */
+function scheduleQuickRefresh() {
+  clearTimeout(quickTimer);
+  quickTimer = setTimeout(() => {
+    if (!document.getElementById('modal').classList.contains('hidden')) return;
+    // 文字・日付などを入力中なら、描き直して入力を消さないよう、入力が終わるまで待つ
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit'].includes(ae.type)))) { scheduleQuickRefresh(); return; }
+    refreshHeaderIfStale();
+    refreshStaleTab(activeTab());
+  }, 900);
+}
+/**
+ * 保存して、refresh だけ描き直す。refresh：省略＝今のタブ／タブ名＝そのタブ／関数＝その部分だけ（今のタブは少し後で描き直す）
+ * 戻り値：保存できたら true（失敗のお知らせは saveData と同じ）
+ */
+function saveDataQuick(refresh) {
+  let ok = true;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(DATA));
+  } catch (e) {
+    ok = false;
+    alert('ブラウザへの保存に失敗しました。容量不足の可能性があります。すぐにバックアップを保存してください。');
+  }
+  dataSaved = ok;
+  Object.keys(TAB_RENDERERS).forEach((t) => staleTabs.add(t));
+  headerStale = true;
+  renderBackupBanner();
+  renderGuide();
+  if (typeof refresh === 'function') refresh();
+  else refreshStaleTab(refresh || activeTab());
+  scheduleQuickRefresh();
+  return ok;
+}
 function loadUi() {
   try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) { return {}; }
 }
@@ -218,6 +278,7 @@ function closeModal(force) {
   importRoot = null;
   document.getElementById('modal').classList.add('hidden');
   document.getElementById('modal-body').innerHTML = '';
+  if (staleTabs.size || headerStale) scheduleQuickRefresh();
   return true;
 }
 /* ------------------------------------------------------------
@@ -480,6 +541,9 @@ function initTabs() {
     buttons.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`));
     saveUi({ tab });
+    // 素早い保存の後で古くなっているタブは、開いたときに描き直す
+    refreshHeaderIfStale();
+    refreshStaleTab(tab);
   };
   buttons.forEach((b) => b.addEventListener('click', () => activate(b.dataset.tab)));
   // 起動時は常に任用一覧を開く
@@ -590,7 +654,7 @@ function homeAction(act) {
     default: return undefined;
   }
 }
-function renderHomeEntry() {
+function renderHomeEntry(procsCount) {
   const box = document.getElementById('home-entry');
   const nextBox = document.getElementById('home-next');
   if (!box || !nextBox) return;
@@ -608,7 +672,7 @@ function renderHomeEntry() {
     nextBox.innerHTML = '<p class="hint">まだ職員が登録されていません。上の3つのどれかから始めてください。</p>';
   } else {
     const c = C.homeWorkCounts(DATA, fy, t, DATA.settings, resumeTargets().length);
-    const procs = upcomingProcedures(t, 90).length;
+    const procs = procsCount != null ? procsCount : upcomingProcedures(t, 90).length;
     const chip = (n, label, act, tone = 'warn', unit = '人') => (n ? `<button type="button" class="entry-chip ${tone}" data-entry="${act}">${label} <strong>${n}${unit}</strong></button>` : '');
     const fyl = C.fyLabel(fy);
     box.innerHTML = [
@@ -639,8 +703,9 @@ function renderHomeEntry() {
   document.querySelectorAll('#home-entry [data-entry], #home-next [data-entry]').forEach((b) => (b.onclick = () => homeAction(b.dataset.entry)));
 }
 function renderHome() {
-  renderHomeEntry();
   const t = todayISO();
+  const procs = upcomingProcedures(t, 90); // 次の作業と一覧で同じものを使う（2回数えない）
+  renderHomeEntry(procs.length);
   const fy = currentFy();
   const statuses = DATA.appointments.map((a) => C.appointmentStatus(a, t));
   const active = statuses.filter((s) => s === 'active').length;
@@ -648,7 +713,6 @@ function renderHome() {
   const issueCount = DATA.appointments.filter((a) => a.status !== 'canceled' && a.start && C.fiscalYearOf(a.start) === fy && C.validateAppointment(a, DATA, DATA.settings).length).length;
   const missing = C.missingEvaluations(DATA, fy);
   const openExams = DATA.exams.filter((e) => e.status !== 'closed');
-  const procs = upcomingProcedures(t, 90);
   const stat = (label, value, tab, tone) =>
     `<button class="stat ${tone || ''}" data-goto="${tab}"><span class="stat-value">${value}</span><span class="stat-label">${label}</span></button>`;
   document.getElementById('home-stats').innerHTML = [
@@ -742,7 +806,7 @@ function renderSwitchBanner() {
       <button class="btn-small" data-switch-done="${escapeHtml(x.key)}">手続き済み</button></li>`).join('')}</ul>`;
   el.querySelectorAll('[data-switch-done]').forEach((b) => (b.onclick = () => {
     DATA.switchDone = { ...(DATA.switchDone || {}), [b.dataset.switchDone]: todayISO() };
-    saveData();
+    saveDataQuick(() => { renderSwitchBanner(); refreshStaleTab(activeTab()); });
     showToast('手続き済みにしました。');
   }));
 }
@@ -2027,11 +2091,11 @@ function renderExamDetail() {
       }
     });
   }));
-  el.querySelectorAll('[data-result]').forEach((s) => (s.onchange = () => { find(s.dataset.result).result = s.value; saveData(); }));
+  el.querySelectorAll('[data-result]').forEach((s) => (s.onchange = () => { find(s.dataset.result).result = s.value; saveDataQuick(); }));
   el.querySelectorAll('[data-doc]').forEach((c) => (c.onchange = () => {
     const a = find(c.dataset.doc);
     a.docs = { ...(a.docs || {}), [c.dataset.docname]: c.checked };
-    saveData();
+    saveDataQuick();
   }));
   el.querySelectorAll('[data-edit-app]').forEach((b) => (b.onclick = () => openApplicantForm(exam, find(b.dataset.editApp))));
   el.querySelectorAll('[data-del-app]').forEach((b) => (b.onclick = () => {
@@ -2225,9 +2289,7 @@ function openShutokuCheck(apptId, { flow, back } = {}) {
       </div>`;
     document.querySelectorAll('#modal-body [data-shutoku]').forEach((c) => (c.onchange = () => {
       C.setShutoku(DATA, a, c.dataset.shutoku, c.checked, todayISO());
-      saveData();
-      renderAll();
-      render();
+      saveDataQuick(render);
     }));
     document.getElementById('btn-shutoku-close').onclick = () => { closeModal(); if (back) back(); };
     document.getElementById('btn-shutoku-edit').onclick = () => { closeModal(); setTimeout(() => openAppointForm(a, back ? { onSaved: back } : {})); };
@@ -2292,8 +2354,7 @@ function renderShutokuList() {
   box.querySelectorAll('[data-shutoku-appt]').forEach((c) => (c.onchange = () => {
     const a = DATA.appointments.find((x) => x.id === c.dataset.shutokuAppt);
     C.setShutoku(DATA, a, c.dataset.shutokuItem, c.checked, todayISO());
-    saveData();
-    renderShutokuList();
+    saveDataQuick(renderShutokuList); // 一覧だけすぐ描き直す（ホームの件数などは操作が落ち着いてから）
   }));
   box.querySelectorAll('[data-shutoku-open]').forEach((b) => (b.onclick = () => openShutokuCheck(b.dataset.shutokuOpen)));
 }
@@ -2490,9 +2551,7 @@ function openShutokuMulti(apptIds, { flow } = {}) {
     body.querySelectorAll('[data-multi-appt]').forEach((c) => (c.onchange = () => {
       const a = list.find((x) => x.id === c.dataset.multiAppt);
       C.setShutoku(DATA, a, c.dataset.multiItem, c.checked, todayISO());
-      saveData();
-      renderAll();
-      render();
+      saveDataQuick(render);
     }));
     body.querySelectorAll('[data-multi-edit]').forEach((b) => (b.onclick = () => {
       closeModal();
@@ -3910,14 +3969,14 @@ function eligLabelFor(staffId, fy) {
 /** 本人の希望の欄：希望する＝普通、希望しない＝少し目立たせる、未回答＝目立たせる */
 function wishClass(w) { return w === 'yes' ? 'wish-yes' : w === 'no' ? 'wish-no' : 'wish-empty'; }
 /** 可否・希望を評価レコードに保存（評語は変えない） */
-function upsertIntent(staffId, fy, patch) {
+function upsertIntent(staffId, fy, patch, refresh) {
   let ev = C.evaluationFor(DATA, staffId, fy);
   if (!ev) {
     ev = { id: C.uid('ev'), staffId, fiscalYear: fy, items: {}, overall: '', recommend: '', wish: '', evaluator: '', evaluatedAt: '', comment: '' };
     DATA.evaluations.push(ev);
   }
   Object.assign(ev, patch);
-  saveData();
+  saveDataQuick(refresh); // 今の画面だけ直す（ほかのタブは開いたときに描き直す）
 }
 
 /* ---------- 年目・任用意向 ---------- */
@@ -3939,18 +3998,21 @@ function renderIntent() {
     const ev = C.evaluationFor(DATA, a.staffId, fy);
     return { a, ev, year: C.yearInServiceOf(DATA, a), pfy: C.publicRecruitFy(DATA, a, DATA.settings), st: C.continuationStatus(DATA, a, DATA.settings), elig: C.reappointEligibility(DATA, a, DATA.settings) };
   });
+  const intentSummary = () => {
   const cnt = (f) => all.filter(f).length;
-  document.getElementById('intent-summary').innerHTML = miniStats([
-    ['対象の職員', `${all.length}人`],
-    ['再度の任用 可', `${cnt((x) => x.elig.ok)}人`, 'ok'],
-    ['不可（3年目・公募）', `${cnt((x) => !x.elig.ok)}人`, 'info'],
-    ['希望する', `${cnt((x) => x.ev && x.ev.wish === 'yes')}人`],
-    ['希望しない', `${cnt((x) => x.ev && x.ev.wish === 'no')}人`, cnt((x) => x.ev && x.ev.wish === 'no') ? 'warn' : ''],
-    ['希望 未回答', `${cnt((x) => !x.ev || !x.ev.wish)}人`, cnt((x) => !x.ev || !x.ev.wish) ? 'err' : ''],
-    ['退職の意向あり', `${cnt((x) => x.ev && x.ev.retireIntent)}人`, cnt((x) => x.ev && x.ev.retireIntent) ? 'warn' : ''],
-    ...(cnt((x) => x.ev && x.ev.yearsCheck) ? [['年数の相違（評価一覧）', `${cnt((x) => x.ev && x.ev.yearsCheck)}人`, 'warn']] : []),
-    ['3年目（公募の対象）', `${cnt((x) => x.pfy === fy + 1)}人`, 'info'],
-  ]);
+    document.getElementById('intent-summary').innerHTML = miniStats([
+      ['対象の職員', `${all.length}人`],
+      ['再度の任用 可', `${cnt((x) => x.elig.ok)}人`, 'ok'],
+      ['不可（3年目・公募）', `${cnt((x) => !x.elig.ok)}人`, 'info'],
+      ['希望する', `${cnt((x) => x.ev && x.ev.wish === 'yes')}人`],
+      ['希望しない', `${cnt((x) => x.ev && x.ev.wish === 'no')}人`, cnt((x) => x.ev && x.ev.wish === 'no') ? 'warn' : ''],
+      ['希望 未回答', `${cnt((x) => !x.ev || !x.ev.wish)}人`, cnt((x) => !x.ev || !x.ev.wish) ? 'err' : ''],
+      ['退職の意向あり', `${cnt((x) => x.ev && x.ev.retireIntent)}人`, cnt((x) => x.ev && x.ev.retireIntent) ? 'warn' : ''],
+      ...(cnt((x) => x.ev && x.ev.yearsCheck) ? [['年数の相違（評価一覧）', `${cnt((x) => x.ev && x.ev.yearsCheck)}人`, 'warn']] : []),
+      ['3年目（公募の対象）', `${cnt((x) => x.pfy === fy + 1)}人`, 'info'],
+    ]);
+  };
+  intentSummary();
   const exNote = document.getElementById('intent-excluded');
   if (exNote) {
     const by = {};
@@ -3961,7 +4023,7 @@ function renderIntent() {
   const sel = (sid, key, cur, labels) => `<select class="result-select intent-select${cur ? '' : ' empty'}" data-intent="${sid}" data-key="${key}">${Object.entries(labels).map(([v, l]) => `<option value="${v}"${(cur || '') === v ? ' selected' : ''}>${v === '' ? l || '未入力' : l}</option>`).join('')}</select>`;
   document.getElementById('intent-table').innerHTML = tableHtml(
     ['氏名', '所属・業務内容', '3年周期', '公募年度', '勤続', '人事評価', '再度の任用の可否', '本人の希望・退職の意向', `${fyShort(fy + 1)}年度の見込み`],
-    rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}">
+    rows.map(({ a, ev, year, pfy, st }) => `<tr class="${pfy === fy + 1 ? 'row-info' : ''}" data-intent-row="${a.staffId}">
       <td data-sort="${escapeHtml((staffById(a.staffId) || {}).kana || staffName(a.staffId))}">${nameLink(a.staffId)}</td><td>${escapeHtml(a.dept)}<br><small class="muted">${escapeHtml(a.title)}・${C.KUBUN_LABEL[C.kubunOf(a)]}</small></td>
       <td>${cycleYearSelect(a.staffId, fy, year)}${cycleYearNote(a.staffId, fy, ev, year)}</td>
       <td>${pfy === fy + 1 ? `<span class="badge warn">${fyShort(pfy)}.4 公募</span>` : pfy ? `${fyShort(pfy)}.4` : '-'}</td>
@@ -3969,12 +4031,28 @@ function renderIntent() {
       <td>${C.hasGrades(ev) ? `<strong>${escapeHtml(ev.overall || '—')}</strong> ` : '<span class="muted">未入力</span> '}<button class="btn-small" data-eval-open="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button></td>
       <td>${eligCell(a)}</td>
       <td>${sel(a.staffId, 'wish', ev && ev.wish, { '': '未回答', yes: '希望する', no: '希望しない' }).replace('class="result-select intent-select', `class="result-select intent-select ${wishClass(ev && ev.wish)}`)}${wishSourceHtml(ev)}${ev && ev.retireIntent ? `<div class="retire-flag"><span class="badge warn">退職の意向あり</span>${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `<small class="retire-text" title="${escapeHtml(ev.retireText)}">${escapeHtml(ev.retireText)}</small>` : ''}</div>` : ev && ev.retiredMark ? '<div class="retire-flag"><span class="badge warn" title="人事評価の一覧の評価欄が「退職」">評価「退職」</span></div>' : ''}</td>
-      <td>${statusBadge(st)}</td></tr>`),
+      <td class="intent-status">${statusBadge(st)}</td></tr>`),
     all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。`,
   );
   const box = document.getElementById('intent-table');
   enableSort(box, 'intent');
-  box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => upsertIntent(s.dataset.intent, fy, s.dataset.key === 'wish' ? { wish: s.value, wishSource: { via: '手入力', at: new Date().toISOString() } } : { [s.dataset.key]: s.value })));
+  // 選んだら、その行の見込みと上の人数だけ直す（表全体は描き直さない。数百人の表でもすぐ反映する）
+  box.querySelectorAll('.intent-select').forEach((s) => (s.onchange = () => {
+    const sid = s.dataset.intent;
+    const patch = s.dataset.key === 'wish' ? { wish: s.value, wishSource: { via: '手入力', at: new Date().toISOString() } } : { [s.dataset.key]: s.value };
+    upsertIntent(sid, fy, patch, () => {
+      const x = all.find((y) => y.a.staffId === sid);
+      if (x) { x.ev = C.evaluationFor(DATA, sid, fy); x.st = C.continuationStatus(DATA, x.a, DATA.settings); }
+      if (s.dataset.key === 'wish') { s.classList.remove('wish-yes', 'wish-no', 'wish-empty', 'empty'); s.classList.add(wishClass(s.value)); if (!s.value) s.classList.add('empty'); }
+      const tr = s.closest('tr');
+      const cell = tr && tr.querySelector('.intent-status');
+      if (cell && x) cell.innerHTML = statusBadge(x.st);
+      const ws = tr && tr.querySelector('.wish-source');
+      if (ws) ws.remove(); // 手で選び直したので「照会の回答」の表示は外す
+      intentSummary();
+      staleTabs.delete('intent');
+    });
+  }));
   box.querySelectorAll('[data-cycle-staff]').forEach((sel) => (sel.onchange = () => {
     const sid = sel.dataset.cycleStaff;
     const res = C.setCycleYear(DATA, sid, fy, Number(sel.value), null, DATA.settings);
@@ -4788,19 +4866,19 @@ function renderYearEnd() {
       const r = list.notices[n.key];
       if (e.target.value) { if (!r.steps.giketsu) r.steps.giketsu = e.target.value; } else r.steps.giketsu = '';
     }
-    saveData();
+    saveDataQuick('yearend');
   };
   root.querySelectorAll('[data-ye-step]').forEach((el) => (el.onchange = () => {
     const [k, s] = el.dataset.yeStep.split('|');
     rec(k).steps[s] = el.checked ? t : '';
-    saveData();
+    saveDataQuick(() => {}); // チェックはすぐ保存し、件数などは操作が落ち着いてから描き直す
   }));
   root.querySelectorAll('[data-ye-date]').forEach((el) => (el.onchange = () => {
     const [k, f] = el.dataset.yeDate.split('|');
     rec(k).dates[f] = el.value;
-    saveData();
+    saveDataQuick('yearend');
   }));
-  root.querySelectorAll('[data-ye-memo]').forEach((el) => (el.onchange = () => { rec(el.dataset.yeMemo).memo = el.value; saveData(); }));
+  root.querySelectorAll('[data-ye-memo]').forEach((el) => (el.onchange = () => { rec(el.dataset.yeMemo).memo = el.value; saveDataQuick('yearend'); }));
   // 回答の受付：全部そろったら受付の作業を完了にする
   const autoStep = (key) => {
     const n = C.yearEndView(DATA, target, t, DATA.settings).find((x) => x.key === key);
@@ -4814,7 +4892,7 @@ function renderYearEnd() {
     const [k, dept, v] = el.dataset.yeResp.split('|');
     rec(k).responses[dept] = { s: v, at: v ? t : '' };
     autoStep(k);
-    saveData();
+    saveDataQuick(() => {});
   }));
   root.querySelectorAll('[data-ye-ret]').forEach((el) => (el.onchange = () => {
     const [k, store, sid, i] = el.dataset.yeRet.split('|');
@@ -4824,14 +4902,14 @@ function renderYearEnd() {
       // 新規採用者の資格取得は任用に記録（「ホーム・手続き」の資格取得手続きと同じ記録）
       C.setShutoku(DATA, a, C.SHUTOKU_ITEMS[Number(i)], el.checked, todayISO());
       autoStep(k);
-      saveData();
+      saveDataQuick(() => {});
       return;
     }
     if (!rec(k)[store]) rec(k)[store] = {};
     const r = rec(k)[store][sid] = { label: s ? s.name : '', sub: a ? a.dept : '', ...(rec(k)[store][sid] || {}) };
     r[i] = el.checked;
     autoStep(k);
-    saveData();
+    saveDataQuick(() => {});
   }));
   root.querySelectorAll('[data-ye-remind]').forEach((b) => (b.onclick = () => {
     const n = C.yearEndView(DATA, target, t, DATA.settings).find((x) => x.key === b.dataset.yeRemind);
@@ -5143,6 +5221,8 @@ function renderJoukinCalc() {
  * 初期化
  * ------------------------------------------------------------ */
 function renderAll() {
+  staleTabs.clear();
+  headerStale = false;
   renderFyChips();
   renderBackupBanner();
   renderGuide();
