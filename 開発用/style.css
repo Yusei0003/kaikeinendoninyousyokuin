@@ -882,3 +882,9 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
   /* 裏で配置を計算するときだけ一瞬使う（高さ0・はみ出しを切るので画面には出ない） */
   .tab-panel.warm-layout:not(.active) { content-visibility: visible; height: 0; overflow: clip; visibility: hidden; }
 }
+
+.person-search { margin: 12px 0; }
+.person-search[hidden], tr[hidden] { display: none !important; }
+.person-search input, #staff-search { width: 16em; max-width: 100%; }
+#appoint-search { width: 19em; max-width: 100%; }
+td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }

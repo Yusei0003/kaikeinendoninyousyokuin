@@ -1520,3 +1520,39 @@ test('速くするための索引：職員ごとの任用の索引を使って�
   assert.strictEqual(C.parseISO('2026-02-30'), null);
   assert.strictEqual(C.parseISO('2026-02-30'), null);
 });
+
+test('職員検索：先頭のゼロを保持し、全角番号・空白・かなの違いに対応', () => {
+  const d = baseData();
+  d.staff[0].number = '0012';
+  d.staff[0].kana = 'ヤマダ ハナコ';
+  d.staff.push({ id: 's2', number: '００１３', name: '山田 花子' }, { id: 's3', name: '山田 花子' });
+  const ids = (q) => C.staffSearch(d, 2026, q, false).shown.map((s) => s.id);
+  assert.deepStrictEqual(ids('０ ０１２'), ['s1']);
+  assert.deepStrictEqual(ids('0013'), ['s2']);
+  assert.deepStrictEqual(ids('やまだはなこ'), ['s1']);
+  assert.deepStrictEqual(ids('山田花子'), ['s1', 's2', 's3']);
+});
+
+test('退職手続き：退職事由によらず基本3項目、離職票は希望者だけ4項目目に加える', () => {
+  assert.deepStrictEqual(C.RETIRE_PROCS.map((p) => p.key), ['jinji', 'rireki', 'soshitsu', 'rishoku']);
+  for (const retireType of Object.keys(C.RETIRE_LABEL)) {
+    const a = appt({ retireType, retireProcs: { jinji: true, rireki: true, soshitsu: true } });
+    const progress = () => C.retirementProgress(a);
+    assert.deepStrictEqual(progress(), { done: 3, total: 3, complete: false, pending: true, status: '希望未確認' });
+    a.rishokuWish = 'no';
+    assert.deepStrictEqual(progress(), { done: 3, total: 3, complete: true, pending: false, status: '希望なし' });
+    a.rishokuWish = 'yes';
+    assert.deepStrictEqual(progress(), { done: 3, total: 4, complete: false, pending: false, status: '希望あり・未送付' });
+    a.retireProcs.rishoku = true;
+    assert.deepStrictEqual(progress(), { done: 4, total: 4, complete: true, pending: false, status: '送付済み' });
+  }
+});
+
+test('旧版の退職記録：送付チェックから本人希望を推定せず、廃止項目は数えない', () => {
+  const d = baseData();
+  const checks = { jinji: true, soshitsu: true, rishoku: true, copy: true, notice: true };
+  d.appointments.push(appt({ retireType: 'expiry', retireProcs: { ...checks } }));
+  const a = C.normalizeData(JSON.parse(JSON.stringify(d))).appointments[0];
+  assert.deepStrictEqual(C.retirementProgress(a), { done: 2, total: 3, pending: true, complete: false, status: '希望未確認' });
+  assert.deepStrictEqual(a.retireProcs, checks);
+});

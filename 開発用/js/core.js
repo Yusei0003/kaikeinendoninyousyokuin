@@ -26,6 +26,23 @@
   const RESULT_LABEL = { pending: '未判定', pass: '合格', fail: '不合格', decline: '辞退' };
   const RECOMMEND_LABEL = { yes: '再度の任用可', hold: '要検討', no: '再度の任用不可', '': '未入力' };
   const WISH_LABEL = { yes: '希望する', no: '希望しない', '': '未確認' };
+  // 旧版の「作成・送付」済みから本人の希望は推定しない。
+  const RETIRE_PROCS = [
+    { key: 'jinji', label: '人事sys' },
+    { key: 'rireki', label: '履歴シス' },
+    { key: 'soshitsu', label: '雇用・社保' },
+    { key: 'rishoku', label: '離職票の送付' },
+  ];
+  function retirementProgress(a) {
+    const checks = a.retireProcs || {};
+    const requested = a.rishokuWish === 'yes';
+    const pending = !requested && a.rishokuWish !== 'no';
+    const tasks = RETIRE_PROCS.filter((p) => p.key !== 'rishoku' || requested);
+    const done = tasks.filter((p) => checks[p.key]).length;
+    const status = pending ? '希望未確認' : requested ? (checks.rishoku ? '送付済み' : '希望あり・未送付') : '希望なし';
+    return { done, total: tasks.length, status, pending, complete: !pending && done === tasks.length };
+  }
+
   const RETIRE_LABEL = { expiry: '任期満了', resign: '自己都合退職', other: 'その他の退職' };
 
   const DEFAULT_SETTINGS = {
@@ -3080,9 +3097,17 @@
    * 任用が未登録の職員（新規採用の続き）は、年度で絞っていても表示する。
    * 戻り値：{ shown: [staff], hidden: [staff], hiddenRetired, hiddenOtherFy }
    */
+  /** 検索文字の正規化：全角半角・カタカナ/ひらがな・空白の違いを無視 */
+  function searchKey(s) {
+    return String(s == null ? '' : s).normalize('NFKC').replace(/[\s　]/g, '').toLowerCase()
+      .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  }
+  function matchesStaff(s, key) {
+    return !key || [s.number, s.name, s.kana].some((v) => searchKey(v).includes(key));
+  }
   function staffSearch(data, fy, q, fyOnly, resumeIds) {
-    const key = String(q || '').replace(/[\s　]/g, '');
-    const match = (s) => !key || [s.number, s.name, s.kana].some((x) => String(x || '').replace(/[\s　]/g, '').includes(key));
+    const key = searchKey(q);
+    const match = (s) => matchesStaff(s, key);
     const inFy = new Set((data.appointments || []).filter((a) => a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy)).map((a) => a.staffId));
     const resume = new Set(resumeIds || []);
     const shown = [];
@@ -3534,7 +3559,7 @@
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
     evaluationFor, hasGrades, suggestOverall, missingEvaluations, buildNextYearPlan,
-    reappointEligibility, RETIRE_LABEL, CONTINUATION_LABEL, latestAppointmentsOfFy, continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
+    reappointEligibility, RETIRE_LABEL, RETIRE_PROCS, retirementProgress, searchKey, matchesStaff, CONTINUATION_LABEL, latestAppointmentsOfFy, continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
     applicantTotal, rankApplicants,
     KAMOKU_FIELDS, normBudget, deptShort, kamokuKey, parseKamoku, kamokuOfFy, importKamoku, copyKamoku, kamokuOfAppointment, appointmentsOfKamoku, kamokuApplies,
     YEAR_END_NOTICES, YEAR_END_SRC, insuranceNa, isClosedDay, toBusinessDay, yearEndNoticeDates, yearEndStepDate, ensureYearEnd, yearEndTargets, yearEndView, yearEndState,
