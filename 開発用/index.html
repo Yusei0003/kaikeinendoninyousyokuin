@@ -266,12 +266,17 @@
             <option value="leave">残らない（退職登録済み）</option>
             <option value="send">離職票を希望・未送付</option>
             <option value="pending">離職票の希望未確認</option>
+            <option value="past">過去の任用（同じ年度に退職・再採用）</option>
             <option value="undecided">未定</option>
           </select>
           <button class="btn-secondary" id="btn-retire-export">Excelに書き出す</button>
         </div>
       </div>
-      <p class="hint">対象年度の職員が翌年度に残るか・残らないかを一覧で管理します。任期満了・自己都合などの退職は「退職を登録」から記録し、人事sys・履歴シス・雇用・社保の進み具合を確認できます。<strong>離職票の送付は希望者のみです。</strong>本人の希望が未確認の人は、上の絞り込みから確認できます。年度途中の退職は任期の終了日を退職日に変更します。任期満了退職者は各課からの合議がないため、ここで確認してください（申送事項）。</p>
+      <p class="hint"><strong>「次の操作」を押すと、該当する任用の入力欄に移動します。</strong>離職票の送付は希望者のみです。希望が未確認の間は、基本3件が済んでも確認待ちです。</p>
+      <details class="hint"><summary>退職の登録と過去の任用の見方</summary>
+        <p>年度途中の退職は任期の終了日を退職日に変更します。任期満了の退職は各課から合議がないため、ここで確認してください。</p>
+        <p>同じ年度に再採用された職員は、以前の退職記録に「過去の任用」と表示します。翌年度の見込み人数は最新の任用で数えます。過去の手続きを編集しても翌年度の任用は変わりません。</p>
+      </details>
       <div id="retire-summary" class="mini-stats"></div>
       <div class="row-actions person-search"><label>退職・残留 <input type="search" id="retire-search" data-person-filter="retire" placeholder="職員番号・氏名・かなで検索"></label><strong role="status"></strong><small class="muted">絞り込んでも集計・Excel出力の範囲は変わりません。</small></div>
       <div id="retire-table"></div>

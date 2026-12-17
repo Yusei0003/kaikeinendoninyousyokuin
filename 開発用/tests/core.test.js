@@ -1556,3 +1556,101 @@ test('旧版の退職記録：送付チェックから本人希望を推定せ�
   assert.deepStrictEqual(C.retirementProgress(a), { done: 2, total: 3, pending: true, complete: false, status: '希望未確認' });
   assert.deepStrictEqual(a.retireProcs, checks);
 });
+
+test('退職手続きの件数表示：希望未確認は基本3件済でも完了に見せない（希望なし3項目・希望あり4項目）', () => {
+  const a = appt({ retireType: 'expiry', retireProcs: { jinji: true, rireki: true, soshitsu: true } });
+  assert.strictEqual(C.retirementProgressText(a), '基本3件済・希望確認待ち');
+  assert.strictEqual(C.retirementProgress(a).complete, false);
+  a.retireProcs.rireki = false;
+  assert.strictEqual(C.retirementProgressText(a), '基本2/3済・希望確認待ち');
+  a.retireProcs.rireki = true;
+  a.rishokuWish = 'no';
+  assert.strictEqual(C.retirementProgressText(a), '3/3');
+  a.rishokuWish = 'yes';
+  assert.strictEqual(C.retirementProgressText(a), '3/4');
+  a.retireProcs.rishoku = true;
+  assert.strictEqual(C.retirementProgressText(a), '4/4');
+});
+
+test('退職の直すところ：希望未確認・希望あり未送付は離職票の欄へ、済んでいれば案内なし', () => {
+  assert.strictEqual(C.retirementTodo(appt()), null);
+  const a = appt({ retireType: 'expiry', retireProcs: { jinji: true, rireki: true, soshitsu: true } });
+  assert.deepStrictEqual(C.retirementTodo(a), { focus: 'rishokuWish', text: '離職票の希望を確認' });
+  a.rishokuWish = 'yes';
+  assert.deepStrictEqual(C.retirementTodo(a), { focus: 'rishoku', text: '離職票を送付（希望あり）' });
+  a.retireProcs.rishoku = true;
+  assert.strictEqual(C.retirementTodo(a), null);
+  a.rishokuWish = 'no';
+  a.retireProcs.rireki = false;
+  const t = C.retirementTodo(a);
+  assert.strictEqual(t.focus, 'rireki');
+  assert.match(t.text, /履歴シス/);
+  // 旧版の送付チェックだけの記録から希望を推定しない
+  const old = appt({ retireType: 'resign', retireProcs: { jinji: true, rireki: true, soshitsu: true, rishoku: true } });
+  assert.strictEqual(C.retirementTodo(old).focus, 'rishokuWish');
+  assert.strictEqual(old.rishokuWish, undefined);
+});
+
+test('退職手続きの保存：送付済みを外して希望しないにしたら外したまま、希望だけ変えたら実績を保持', () => {
+  const saved = { jinji: true, rireki: true, soshitsu: true, rishoku: true, copy: true };
+  // 送付済みを外す → 希望しない（送付の欄は隠れて表示中に含まれない）
+  const off = C.mergeRetireProcs(saved, { jinji: true, rireki: true, soshitsu: true }, { rishoku: false });
+  assert.strictEqual(off.rishoku, false);
+  const back = appt({ retireType: 'expiry', rishokuWish: 'yes', retireProcs: off });
+  assert.strictEqual(C.retirementProgress(back).status, '希望あり・未送付');
+  // 希望だけ変更（送付の欄に触れない）→ 保存済みの実績を残す
+  const keep = C.mergeRetireProcs(saved, { jinji: true, rireki: true, soshitsu: true }, {});
+  assert.strictEqual(keep.rishoku, true);
+  assert.strictEqual(keep.copy, true);
+  // 保存済みは書き換えない
+  assert.strictEqual(saved.rishoku, true);
+});
+
+test('退職・残留：同じ年度に退職して再採用した人の過去の任用も任用別に出し、見込みは最新の任用だけで数える', () => {
+  const d = baseData();
+  const past = appt({ id: 'p1', end: '2026-06-30', retireType: 'resign', retireDate: '2026-06-30', originalEnd: '2027-03-31', rishokuWish: 'yes', retireProcs: { jinji: true } });
+  const cur = appt({ id: 'p2', start: '2026-10-01', end: '2027-03-31' });
+  d.appointments.push(past, cur,
+    appt({ id: 'p0', end: '2026-05-31', retireType: 'resign', retireDate: '2026-05-31', status: 'canceled' }), // 取消は出さない
+    appt({ id: 'p3', fiscalYear: 2025, start: '2025-04-01', end: '2025-08-31', retireType: 'resign', retireDate: '2025-08-31' })); // 別の年度
+  const { latest, past: pasts } = C.retireAppointmentsOfFy(d, 2026);
+  assert.deepStrictEqual(latest.map((a) => a.id), ['p2']);
+  assert.deepStrictEqual(pasts.map((a) => a.id), ['p1']);
+  assert.deepStrictEqual(C.latestAppointmentsOfFy(d, 2026).map((a) => a.id), ['p2']);
+  assert.strictEqual(C.recruitNeeds(d, 2026, d.settings).length, 0);
+  assert.strictEqual(C.retirementProgress(pasts[0]).status, '希望あり・未送付');
+  assert.strictEqual(C.retirementTodo(pasts[0]).focus, 'rishoku');
+  // 退職登録のない過去の任用（所属替えなど）は出さない
+  const d2 = baseData();
+  d2.appointments.push(appt({ id: 'q1', end: '2026-09-30' }), appt({ id: 'q2', start: '2026-10-01' }));
+  assert.deepStrictEqual(C.retireAppointmentsOfFy(d2, 2026).past, []);
+});
+
+test('再度の任用：外した選択は描き直し（draft.id が変わる）後も年度・職員IDで保持し、隠れた行は登録しない', () => {
+  const d = baseData();
+  d.staff.push({ id: 's2', number: '1002', name: '佐藤 一郎' }, { id: 's3', number: '1003', name: '鈴木 次郎' });
+  for (const id of ['s1', 's2', 's3']) {
+    d.appointments.push(appt({ id: `a-${id}`, staffId: id }));
+    d.evaluations.push({ id: `e-${id}`, staffId: id, fiscalYear: 2026, items: {}, overall: 'B', wish: 'yes' });
+  }
+  const plans1 = C.buildNextYearPlan(d, 2026, d.settings);
+  const plans2 = C.buildNextYearPlan(d, 2026, d.settings);
+  assert.notStrictEqual(plans1[0].draft.id, plans2[0].draft.id);
+  const unchecked = new Set([C.reappointCheckKey(2027, 's2')]);
+  const all = new Set(['s1', 's2', 's3']);
+  for (const plans of [plans1, plans2]) {
+    const r = C.reappointSelection(plans, 2027, unchecked, all);
+    assert.deepStrictEqual(r.picked.map((p) => p.staffId), ['s1', 's3']);
+    assert.deepStrictEqual(r.hidden, []);
+  }
+  // 絞り込みで s3 が隠れている
+  const r = C.reappointSelection(plans2, 2027, unchecked, new Set(['s1', 's2']));
+  assert.deepStrictEqual(r.picked.map((p) => p.staffId), ['s1']);
+  assert.deepStrictEqual(r.hidden.map((p) => p.staffId), ['s3']);
+  // 別の年度の外した記録は使わない
+  assert.strictEqual(C.reappointSelection(plans2, 2027, new Set([C.reappointCheckKey(2026, 's2')]), all).picked.length, 3);
+  // 登録済み（already）・対象外は選ばない
+  d.appointments.push(appt({ id: 'n-s1', start: '2027-04-01', end: '2028-03-31', fiscalYear: 2027, recruitMethod: 'reappoint' }));
+  const plans3 = C.buildNextYearPlan(d, 2026, d.settings);
+  assert.deepStrictEqual(C.reappointSelection(plans3, 2027, new Set(), all).picked.map((p) => p.staffId), ['s2', 's3']);
+});

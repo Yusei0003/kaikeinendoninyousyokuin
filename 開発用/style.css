@@ -269,6 +269,14 @@ tbody tr:last-child td { border-bottom: none; }
 tbody tr.row-warning { background: var(--warning-bg); }
 tbody tr.row-error { background: var(--error-bg); }
 tbody tr.row-muted { color: var(--muted); background: #f8fafc; }
+tbody tr.row-past { background: #f8fafc; }
+tbody tr.row-past > td:first-child { border-left: 4px solid #cbd5e1; }
+.retire-todo { font-size: 12px; margin-top: 4px; white-space: normal; min-width: 11em; max-width: 16em; }
+#retire-table .retire-dept { white-space: normal; min-width: 5em; max-width: 12em; overflow-wrap: anywhere; }
+#retire-table .retire-link { background: var(--primary); color: white; }
+#retire-table .retire-link:hover { background: var(--primary-dark); }
+label.focus-target { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+.reappoint-confirm-list { max-height: 50vh; overflow: auto; margin: 8px 0; }
 tbody tr.row-pass { background: var(--ok-bg); }
 tbody tr.row-selected { outline: 2px solid var(--primary); outline-offset: -2px; }
 
