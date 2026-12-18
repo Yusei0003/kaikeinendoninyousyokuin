@@ -1515,6 +1515,9 @@
       if (!base.retireType && parseISO(base.end) && base.end < fiscalYearEnd(fy)) { recommend = false; reasons.push(`任期が${toWarekiShort(base.end)}で終了（年度途中で退職）`); }
       if (parseISO(rst.retireDate) && rst.retireDate <= fiscalYearEnd(fy)) { recommend = false; reasons.push(`人事システムの退職日 ${toWarekiShort(rst.retireDate)}`); }
       // 再度の任用は、人事評価の結果に基づく可否と本人の希望による（市マニュアル第Ⅷ章2・申送事項）
+      if (ev && ev.retiredMark) { recommend = false; reasons.push('人事評価の一覧で「退職」'); }
+      const reviewReason = ev && ev.wish === 'yes' && (ev.retiredMark || ev.retireIntent)
+        ? `${ev.retiredMark ? '人事評価の一覧は「退職」' : '退職の意向あり'}、本人の希望は「希望する」` : '';
       if (ev && ev.retireIntent) { recommend = false; reasons.push('退職の意向あり'); }
       if (!ev || !ev.wish) { recommend = false; reasons.push('本人の希望が未確認'); }
       else if (ev.wish === 'no') { recommend = false; reasons.push('本人が再度の任用を希望していない'); }
@@ -1527,7 +1530,7 @@
       const limit = settings.reappointLimit;
       const overLimit = limit != null && limit !== '' && n > Number(limit);
       if (overLimit) { recommend = false; reasons.push(`${fyLabel(nextFy)}は${draft.yearInService}年目となり、公募によらない再度の任用（毎年4月の更新）の上限（連続${limit}回・${Number(limit) + 1}会計年度）を超える → ${toWarekiShort(fiscalYearStart(nextFy))}に公募が必要`); }
-      plans.push({ staffId, base, draft, evaluation: ev, recommend, reasons, already, reappointCount: n, overLimit });
+      plans.push({ staffId, base, draft, evaluation: ev, recommend, reasons, reviewReason, already, reappointCount: n, overLimit });
     }
     return plans;
   }
@@ -2411,7 +2414,8 @@
       const retire = parseRetireIntent(get(row, 'retire'));
       const gradeRaw = cellText(overallIsGrade ? get(row, 'overall') : get(row, 'grade')).normalize('NFKC').toUpperCase();
       const grade = isGrade(gradeRaw) ? gradeRaw : '';
-      const retiredMark = /退職/.test(gradeRaw) || /退職/.test(cellText(get(row, 'total')));
+      const retiredMark = /退職/.test(cellText(get(row, 'grade'))) || /退職/.test(cellText(get(row, 'total')))
+        || cellText(get(row, 'overall')) === '退職';
       if (gradeRaw && !grade && !retiredMark) notes.push(`評価「${gradeRaw}」を読み取れません`);
       const totalNum = Number(String(get(row, 'total') == null ? '' : get(row, 'total')).normalize('NFKC'));
       const evaluator = [

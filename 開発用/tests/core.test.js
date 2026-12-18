@@ -1654,3 +1654,30 @@ test('再度の任用：外した選択は描き直し（draft.id が変わる�
   const plans3 = C.buildNextYearPlan(d, 2026, d.settings);
   assert.deepStrictEqual(C.reappointSelection(plans3, 2027, new Set(), all).picked.map((p) => p.staffId), ['s2', 's3']);
 });
+
+test('退職の記載と再度の任用希望が矛盾するときは要確認。一括登録には入れない', () => {
+  const d = baseData();
+  d.appointments.push(appt({payType:'monthly'}));
+  const ev = { staffId:'s1', fiscalYear:2026, overall:'A', wish:'yes', retiredMark:true };
+  d.evaluations.push(ev);
+  const plan = () => C.buildNextYearPlan(d, 2026, d.settings)[0];
+  assert.match(plan().reviewReason, /退職.*希望する/);
+  assert.strictEqual(plan().recommend, false);
+  assert.strictEqual(C.reappointSelection([plan()], 2027, new Set(), new Set(['s1'])).picked.length, 0);
+  ev.wish='no';
+  assert.strictEqual(plan().reviewReason, '');
+  assert.strictEqual(plan().recommend, false);
+  ev.wish='yes';
+  ev.retiredMark=false;
+  ev.retireIntent=true;
+  assert.match(plan().reviewReason, /退職の意向/);
+  assert.strictEqual(plan().recommend, false);
+  ev.retireIntent=false;
+  assert.strictEqual(plan().recommend, true);
+});
+test('評価欄と総合評価欄が併存しても退職の記載を拾い、所見の文章とは区別する', () => {
+  const read=(grade,overall)=>C.parseHyokaIchiran([['氏名','評価','総合評価'],['試験 職員',grade,overall]], C.emptyData().settings).records[0];
+  assert.ok(read('退職','A').retiredMark);
+  assert.ok(read('','退職').retiredMark);
+  assert.ok(!read('A','退職者の手続きを担当').retiredMark);
+});

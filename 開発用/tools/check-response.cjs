@@ -82,6 +82,32 @@ async function check() {
           }
         }
       }
+      // 旧版との比較では、新しい絞り込みがない場合は基本操作のみ測る。
+      if (el('#reappoint-review')) {
+        el('.tab-btn[data-tab="intent"]').click();
+        const filter=el('#intent-filter');
+        filter.value='missing';
+        filter.dispatchEvent(new Event('change',{bubbles:true}));
+        const wishes='[data-intent][data-key="wish"]';
+        for(let i=0;i<5;i++){
+          const field=el(wishes);
+          const staff=field.dataset.intent;
+          await measure('未回答を入力して次の人へ',()=>{
+            field.value='yes';
+            field.dispatchEvent(new Event('change',{bubbles:true}));
+          },()=>!el('[data-intent="'+staff+'"]') && document.activeElement===el(wishes) && document.querySelectorAll(wishes).length===199-i);
+        }
+        for(let i=0;i<5;i++){
+          el('.tab-btn[data-tab="home"]').click();
+          await measure('ホームから評価未入力へ',()=>el('#home-entry [data-entry=eval-missing]').click(),
+            ()=>el('#eval-missing-only').checked && document.querySelectorAll('[data-eval]').length===200-i);
+          const b=el('[data-eval]');
+          const sid=b.dataset.eval;
+          b.click();
+          el('#f-overall').value='A';
+          await measure('人事評価を保存',()=>el('#modal-submit').click(),()=>el('#modal.hidden') && !el('[data-eval="'+sid+'"]'));
+        }
+      }
       return samples;
     });
     assert.deepEqual(errors,[]);
