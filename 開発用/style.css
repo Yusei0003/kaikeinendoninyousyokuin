@@ -882,3 +882,10 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
   /* 裏で配置を計算するときだけ一瞬使う（高さ0・はみ出しを切るので画面には出ない） */
   .tab-panel.warm-layout:not(.active) { content-visibility: visible; height: 0; overflow: clip; visibility: hidden; }
 }
+
+/* 募集職種一覧（様式）の作成 */
+.boshu-wrap { max-height: 62vh; }
+.boshu-table td { vertical-align: top; padding: 4px; }
+.boshu-table textarea { width: 100%; min-width: 120px; font: inherit; font-size: 12px; resize: vertical; padding: 3px 4px; }
+.boshu-table .boshu-count { width: 56px; text-align: center; }
+.boshu-code { white-space: nowrap; font-size: 14px; }

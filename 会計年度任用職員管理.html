@@ -896,6 +896,13 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
   .tab-panel.warm-layout:not(.active) { content-visibility: visible; height: 0; overflow: clip; visibility: hidden; }
 }
 
+/* 募集職種一覧（様式）の作成 */
+.boshu-wrap { max-height: 62vh; }
+.boshu-table td { vertical-align: top; padding: 4px; }
+.boshu-table textarea { width: 100%; min-width: 120px; font: inherit; font-size: 12px; resize: vertical; padding: 3px 4px; }
+.boshu-table .boshu-count { width: 56px; text-align: center; }
+.boshu-code { white-space: nowrap; font-size: 14px; }
+
 </style>
 </head>
 <body>
@@ -1107,7 +1114,8 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
         <h2 id="recruit-title">公募する職種の整理</h2>
         <div class="row-actions">
           <button class="btn-secondary" id="btn-recruit-add">新規・増員の職を追加</button>
-          <button class="btn-secondary" id="btn-recruit-export">公募職種一覧をExcelに書き出す</button>
+          <button class="btn-primary" id="btn-recruit-boshu" title="総務課の様式「01_募集職種一覧」（申込区分・担当課・職種・職務内容・募集人数・任用区分・応募要件・備考）をExcelで作ります">募集職種一覧（様式）を作成</button>
+          <button class="btn-secondary" id="btn-recruit-export">整理表をExcelに書き出す</button>
         </div>
       </div>
       <p class="hint">翌年度に公募が必要となる職を整理します。現職者が残らない（退職・不可・希望しない）職と、3年目で公募となる職は自動で挙がります。任用希望調査で出た新規・増員の職は手入力で追加します。職ごとに「公募する／しない」を決め、まとめ表から採用試験を作成できます（市マニュアル第Ⅷ章1：〜11月中旬 公募職種及び勤務条件の決定）。</p>
@@ -1588,6 +1596,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       legalTexts: {},
       yearEnd: {},
       switchDone: {},
+      boshu: { profiles: {}, years: {} },
       settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
       lastBackupAt: null,
     };
@@ -1612,6 +1621,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     out.legalTexts = { ...(raw.legalTexts || {}) };
     if (!raw.yearEnd || typeof raw.yearEnd !== 'object') out.yearEnd = {};
     if (!raw.switchDone || typeof raw.switchDone !== 'object') out.switchDone = {};
+    if (!raw.boshu || typeof raw.boshu !== 'object') out.boshu = { profiles: {}, years: {} };
+    else out.boshu = { profiles: { ...(raw.boshu.profiles || {}) }, years: { ...(raw.boshu.years || {}) } };
     return out;
   }
 
@@ -4754,22 +4765,28 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return d ? Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000) : null;
   }
   // 書式の番号（styles.xml の cellXfs の順）
-  const XF = { header: 1, headerSmall: 2, headerFill: 3, center: 4, left: 5, date: 6, input: 7, title: 8, num: 9, headerFillSmall: 10 };
+  const XF = { header: 1, headerSmall: 2, headerFill: 3, center: 4, left: 5, date: 6, input: 7, title: 8, num: 9, headerFillSmall: 10,
+    // 募集職種一覧（ＭＳ 明朝・細い罫線・見出しは灰色）
+    bHead: 11, bCode: 12, bCenter: 13, bLeft: 14, bCount: 15, bNote: 16, bNoteHead: 17 };
   const XLSX_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-    + '<numFmts count="1"><numFmt numFmtId="176" formatCode="[$-411]ge.m.d;@"/></numFmts>'
-    + '<fonts count="3">'
+    + '<numFmts count="2"><numFmt numFmtId="176" formatCode="[$-411]ge.m.d;@"/><numFmt numFmtId="177" formatCode="#,##0&quot;人&quot;"/></numFmts>'
+    + '<fonts count="5">'
     + '<font><sz val="11"/><color auto="1"/><name val="ＭＳ Ｐゴシック"/><family val="3"/><charset val="128"/></font>'
     + '<font><sz val="10"/><color auto="1"/><name val="ＭＳ Ｐゴシック"/><family val="3"/><charset val="128"/></font>'
     + '<font><b/><sz val="12"/><color auto="1"/><name val="ＭＳ Ｐゴシック"/><family val="3"/><charset val="128"/></font>'
+    + '<font><sz val="11"/><color auto="1"/><name val="ＭＳ 明朝"/><family val="1"/><charset val="128"/></font>'
+    + '<font><sz val="12"/><color auto="1"/><name val="ＭＳ 明朝"/><family val="1"/><charset val="128"/></font>'
     + '</fonts>'
-    + '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+    + '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFD6DCE4"/><bgColor indexed="64"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/><bgColor indexed="64"/></patternFill></fill></fills>'
-    + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
-    + '<border><left style="thin"><color indexed="64"/></left><right style="thin"><color indexed="64"/></right><top style="thin"><color indexed="64"/></top><bottom style="thin"><color indexed="64"/></bottom><diagonal/></border></borders>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/><bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFD9D9D9"/><bgColor indexed="64"/></patternFill></fill></fills>'
+    + '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>'
+    + '<border><left style="thin"><color indexed="64"/></left><right style="thin"><color indexed="64"/></right><top style="thin"><color indexed="64"/></top><bottom style="thin"><color indexed="64"/></bottom><diagonal/></border>'
+    + '<border><left style="hair"><color indexed="64"/></left><right style="hair"><color indexed="64"/></right><top style="hair"><color indexed="64"/></top><bottom style="hair"><color indexed="64"/></bottom><diagonal/></border></borders>'
     + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"><alignment vertical="center"/></xf></cellStyleXfs>'
-    + '<cellXfs count="11">'
+    + '<cellXfs count="18">'
     + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>'
     + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
     + '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
@@ -4781,6 +4798,13 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     + '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>'
     + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
     + '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="3" fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="4" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="3" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="3" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="177" fontId="3" fillId="0" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+    + '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
     + '</cellXfs>'
     + '<cellStyles count="1"><cellStyle name="標準" xfId="0" builtinId="0"/></cellStyles>'
     + '</styleSheet>';
@@ -4821,6 +4845,48 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       + `<headerFooter><oddHeader>${xmlEsc(sh.header)}</oddHeader></headerFooter>`
       + '</worksheet>';
   }
+  /*
+   * 募集職種一覧（総務課の様式「01_募集職種一覧」と同じ列・書式）。
+   * sh.hp：HP掲載用（備考の列を出さない）。A4縦・幅を1ページに合わせる・見出し行を毎ページ印刷・右上に「募集職種一覧」
+   */
+  const BOSHU_HEADERS = ['申込区分', '担当課', '職種', '職務内容', '募集人数', '任用区分', '応募要件\n（資格の有無等）', '備考'];
+  const BOSHU_COL_WIDTHS = [15.62, 16.88, 19.88, 30.62, 13.38, 16.88, 30.62, 19.25];
+  const BOSHU_DATA_XF = [XF.bCode, XF.bCenter, XF.bCenter, XF.bLeft, XF.bCount, XF.bCenter, XF.bLeft, XF.bNote];
+  function boshuColCount(sh) { return sh.hp ? 7 : 8; }
+  /** 行の高さ：折り返し・改行の行数から（様式の1行分は 72.75） */
+  function boshuRowHeight(cells) {
+    const per = [7, 8, 9, 15, 6, 8, 15, 9]; // 列の幅に入る全角の文字数の目安
+    let lines = 1;
+    cells.forEach((v, c) => {
+      const n = String(v == null ? '' : v).split('\n').reduce((sum, seg) => sum + Math.max(1, Math.ceil(seg.length / per[c])), 0);
+      lines = Math.max(lines, n);
+    });
+    return Math.max(72.75, Math.round(lines * 14.25 + 8));
+  }
+  function boshuSheetXml(sh) {
+    const nc = boshuColCount(sh);
+    const n = sh.rows.length;
+    const lastCol = colName(nc - 1);
+    const head = `<row r="1" ht="37.5" customHeight="1">${BOSHU_HEADERS.slice(0, nc).map((h, c) => xCell(`${colName(c)}1`, h, c === 7 ? XF.bNoteHead : XF.bHead)).join('')}</row>`;
+    const body = sh.rows.map((cells, i) => {
+      const r = i + 2;
+      const cs = cells.slice(0, nc);
+      return `<row r="${r}" ht="${boshuRowHeight(cs)}" customHeight="1">${cs.map((v, c) => xCell(`${colName(c)}${r}`, c === 4 && v !== '' && v != null && !isNaN(Number(v)) ? Number(v) : v, BOSHU_DATA_XF[c])).join('')}</row>`;
+    }).join('');
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
+      + `<dimension ref="A1:${lastCol}${Math.max(n + 1, 2)}"/>`
+      + `<sheetViews><sheetView${sh.selected ? ' tabSelected="1"' : ''} zoomScale="80" zoomScaleNormal="80" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>`
+      + '<sheetFormatPr defaultRowHeight="18.75"/>'
+      + `<cols>${BOSHU_COL_WIDTHS.slice(0, nc).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+      + `<sheetData>${head}${body}</sheetData>`
+      + (n ? `<autoFilter ref="A1:${lastCol}${n + 1}"/>` : '')
+      + '<pageMargins left="0.59055118110236227" right="0.59055118110236227" top="0.59055118110236227" bottom="0.39370078740157483" header="0.31496062992125984" footer="0.31496062992125984"/>'
+      + '<pageSetup paperSize="9" fitToWidth="1" fitToHeight="0" orientation="portrait"/>'
+      + `<headerFooter><oddHeader>${xmlEsc('&R募集職種一覧')}</oddHeader></headerFooter>`
+      + '</worksheet>';
+  }
   function summarySheetXml(sh) {
     const rows = [];
     rows.push(`<row r="1" ht="22.5" customHeight="1">${xCell('A1', sh.title, XF.title)}</row>`);
@@ -4838,16 +4904,125 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       + '<pageSetup paperSize="9" orientation="portrait"/>'
       + '</worksheet>';
   }
+  /* ------------------------------------------------------------
+   * 募集職種一覧の行を作る（公募職種で「公募する」にした職から）
+   * items：[{ kind:'auto'|'manual', dept, deptCode, title, kubun, hours, count, decision, appt?, workplace? }]
+   * saved：その年度の保存内容 { order:[行キー], rows:{ 行キー:{ include, hp, deptLabel, title, duty, count, kubunLabel, requirement, remark } } }
+   * profiles：職種ごとの内容（職務内容・応募要件）{ 職種キー:{ duty, requirement } }（翌年度も使う）
+   * ------------------------------------------------------------ */
+  const BOSHU_DEFAULT_REQUIREMENT = '・普通自動車運転免許';
+  function toZenkaku(v) { return String(v).replace(/[A-Za-z0-9]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0xFEE0)); }
+  /** 申込区分：担当課ごとの記号（Ａ、Ｂ…Ｚ、ＡＡ…）とその中の番号（Ａ－１） */
+  function boshuCode(groupIndex, n) {
+    let i = groupIndex;
+    let letters = '';
+    do { letters = String.fromCharCode(65 + (i % 26)) + letters; i = Math.floor(i / 26) - 1; } while (i >= 0);
+    return `${toZenkaku(letters)}－${toZenkaku(n)}`;
+  }
+  /** 担当課の表示：「部」「事務局」の後で改行し、保育所などの就業場所は（ ）で添える */
+  function boshuDeptLabel(dept, tag) {
+    const raw = String(dept || '');
+    const m = [/^(.+?事務局)(?=.)/, /^(.+?部)(?=.)/, /^(.+?委員会)(?=.)/].map((re) => raw.match(re)).find((x) => x && raw.slice(x[1].length) !== '事務局');
+    const d = m ? `${m[1]}\n${raw.slice(m[1].length)}` : raw;
+    return tag ? `${d}\n（${tag}）` : d;
+  }
+  /** 任用区分：フルタイム（週38.75時間）／パートタイム（週○時間） */
+  function boshuKubunLabel(kubun, hours, settings) {
+    const S = settings || DEFAULT_SETTINGS;
+    if (kubun === 'full') return `フルタイム\n（週${S.fullTimeWeeklyHours}時間）`;
+    const hs = [...new Set([].concat(hours == null ? [] : hours).map((h) => String(h).trim()).filter(Boolean))];
+    return hs.length ? `パートタイム\n（週${hs.join('・')}時間）` : 'パートタイム';
+  }
+  /** 備考の既定：（再公募）と現職者の氏名、新規・増員の人数 */
+  function boshuDefaultRemark(data, sources) {
+    const names = sources.filter((x) => x.kind === 'auto').map((x) => (staffOf(data, x.appt && x.appt.staffId) || {}).name || '');
+    const fresh = sources.filter((x) => x.kind === 'manual').reduce((n, x) => n + (Number(x.count) || 1), 0);
+    const out = [];
+    if (names.length) out.push('（再公募）', ...names.filter(Boolean));
+    if (fresh) out.push(names.length || fresh > 1 ? `新規${fresh}人` : '新規');
+    return out.join('\n');
+  }
+  /** 就業場所の添え書き（保育所の職は担当課と分けて「（保育所）」とする） */
+  function boshuTag(it) {
+    const w = String((it.appt && it.appt.workplace) || it.workplace || '');
+    return /保育所|保育園/.test(w) && !/保育所|保育園/.test(String(it.dept || '')) ? '保育所' : '';
+  }
+  function boshuRows(data, items, settings, saved, profiles) {
+    const S = settings || data.settings || DEFAULT_SETTINGS;
+    const sv = saved || {};
+    const svRows = sv.rows || {};
+    const prof = profiles || {};
+    const groups = new Map();
+    for (const it of items.filter((x) => x.decision === 'public')) {
+      const tag = boshuTag(it);
+      const hours = it.kubun === 'full' ? '' : String(it.hours == null ? '' : it.hours).trim();
+      const key = [it.dept, tag, it.title, it.kubun, hours].join('|');
+      const g = groups.get(key) || { key, profileKey: [it.dept, tag, it.title].join('|'), dept: it.dept, deptCode: it.deptCode || '', tag, title: it.title, kubun: it.kubun, hours, count: 0, sources: [] };
+      g.count += Number(it.count) || 1;
+      g.sources.push(it);
+      groups.set(key, g);
+    }
+    const kubunRank = { full: 0, part_monthly: 1, part_daily: 2, part_hourly: 3 };
+    const byDefault = [...groups.values()].sort((a, b) => String(a.deptCode).localeCompare(String(b.deptCode))
+      || String(a.dept).localeCompare(String(b.dept), 'ja') || String(a.tag).localeCompare(String(b.tag), 'ja')
+      || (kubunRank[a.kubun] ?? 9) - (kubunRank[b.kubun] ?? 9) || String(a.title).localeCompare(String(b.title), 'ja'));
+    // 保存した並び順を優先（新しく挙がった行は既定の順で後ろへ）
+    const order = (sv.order || []).filter((k) => groups.has(k));
+    const rest = byDefault.filter((g) => !order.includes(g.key));
+    const list = order.map((k) => groups.get(k)).concat(rest);
+    const rows = list.map((g) => {
+      const o = svRows[g.key] || {};
+      const pf = prof[g.profileKey] || {};
+      const auto = {
+        deptLabel: boshuDeptLabel(g.dept, g.tag), title: g.title, duty: pf.duty || '', count: g.count,
+        kubunLabel: boshuKubunLabel(g.kubun, g.hours, S), requirement: pf.requirement != null ? pf.requirement : BOSHU_DEFAULT_REQUIREMENT,
+        remark: boshuDefaultRemark(data, g.sources),
+      };
+      const pick = (f) => (o[f] != null && o[f] !== '' ? o[f] : auto[f]);
+      return {
+        key: g.key, profileKey: g.profileKey, group: `${g.dept}|${g.tag}`, auto, sources: g.sources,
+        include: o.include !== false, hp: o.hp !== false,
+        deptLabel: pick('deptLabel'), title: pick('title'), duty: o.duty != null ? o.duty : auto.duty, count: pick('count'),
+        kubunLabel: pick('kubunLabel'), requirement: o.requirement != null ? o.requirement : auto.requirement, remark: o.remark != null ? o.remark : auto.remark,
+      };
+    });
+    return boshuAssignCodes(rows);
+  }
+  /** 申込区分を付け直す：一覧に入れる行だけで、上から担当課ごとに記号（Ａ、Ｂ…）、その中で番号（Ａ－１、Ａ－２…） */
+  function boshuAssignCodes(rows) {
+    const letters = new Map();
+    const nums = new Map();
+    for (const r of rows) {
+      if (!r.include) { r.code = ''; continue; }
+      if (!letters.has(r.group)) letters.set(r.group, letters.size);
+      const n = (nums.get(r.group) || 0) + 1;
+      nums.set(r.group, n);
+      r.code = boshuCode(letters.get(r.group), n);
+    }
+    return rows;
+  }
+  /** 募集職種一覧の xlsx：「R9資料」（備考あり）と「HP」（HPに載せる行だけ・備考なし） */
+  function buildBoshuXlsx(rows, nextFy) {
+    const cells = (r) => [r.code, r.deptLabel, r.title, r.duty, r.count, r.kubunLabel, r.requirement, r.remark];
+    const inc = rows.filter((r) => r.include);
+    const short = toWarekiShort(fiscalYearStart(nextFy)).replace(/\.4\.1$/, '');
+    return buildXlsx([
+      { kind: 'boshu', name: `${short}資料`, rows: inc.map(cells), selected: true },
+      { kind: 'boshu', name: 'HP', hp: true, rows: inc.filter((r) => r.hp).map(cells) },
+    ]);
+  }
   /** シートの配列から xlsx（Uint8Array）を作る */
   function buildXlsx(sheets) {
     const enc = (s) => new TextEncoder().encode(s);
-    const ws = sheets.map((sh) => (sh.kind === 'summary' ? summarySheetXml(sh) : listSheetXml(sh)));
+    const ws = sheets.map((sh) => (sh.kind === 'summary' ? summarySheetXml(sh) : sh.kind === 'boshu' ? boshuSheetXml(sh) : listSheetXml(sh)));
     const defined = [];
     sheets.forEach((sh, i) => {
-      if (sh.kind !== 'list') return;
+      if (sh.kind !== 'list' && sh.kind !== 'boshu') return;
       const q = `'${sh.name.replace(/'/g, "''")}'`;
+      const lastCol = colName((sh.kind === 'boshu' ? boshuColCount(sh) : SHOKAI_HEADERS.length) - 1);
+      if (sh.rows.length) defined.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${xmlEsc(q)}!$A$1:$${lastCol}$${sh.rows.length + 1}</definedName>`);
+      if (sh.kind === 'boshu') defined.push(`<definedName name="_xlnm.Print_Area" localSheetId="${i}">${xmlEsc(q)}!$A$1:$${lastCol}$${Math.max(sh.rows.length + 1, 2)}</definedName>`);
       defined.push(`<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${xmlEsc(q)}!$1:$1</definedName>`);
-      if (sh.rows.length) defined.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${xmlEsc(q)}!$A$1:$${colName(SHOKAI_HEADERS.length - 1)}$${sh.rows.length + 1}</definedName>`);
     });
     const files = [
       { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
@@ -4934,6 +5109,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
 
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
+    BOSHU_HEADERS, BOSHU_DEFAULT_REQUIREMENT, boshuRows, boshuAssignCodes, buildBoshuXlsx, boshuCode, boshuDeptLabel, boshuKubunLabel, boshuDefaultRemark, toZenkaku,
     isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, parseShokaiReply, planShokaiReplies, applyShokaiReplies, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, homeWorkCounts, unregisteredStaff, hireDraftKey, makeHireDraft, hireDraftStatus, pruneHireDrafts, hireResumeTargets, staffSearch, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
@@ -9698,6 +9874,108 @@ function openRecruitForm(pos) {
     return undefined;
   }, { wide: true });
 }
+/* ---------- 募集職種一覧（総務課の様式「01_募集職種一覧」） ---------- */
+/**
+ * 公募職種で「公募する」にした職から、申込区分・担当課・職種・職務内容・募集人数・任用区分・応募要件・備考の一覧を作る。
+ * 職務内容・応募要件は職種ごとに覚えて翌年度も使い、並び順・載せる行・書き直した内容は年度ごとに保存する。
+ */
+const BOSHU_FIELDS = [
+  ['deptLabel', '担当課', 3], ['title', '職種', 2], ['duty', '職務内容', 3], ['count', '募集人数', 0],
+  ['kubunLabel', '任用区分', 2], ['requirement', '応募要件（資格の有無等）', 3], ['remark', '備考（R資料のみ・HPには出さない）', 3],
+];
+function boshuItems(fy) {
+  const { nextFy, auto, manual } = recruitItems(fy);
+  return { nextFy, items: auto.concat(manual).map((x) => ({ ...x, workplace: x.appt ? x.appt.workplace : '' })) };
+}
+function openBoshuList() {
+  const fy = currentFy();
+  const { nextFy, items } = boshuItems(fy);
+  if (!DATA.boshu || typeof DATA.boshu !== 'object') DATA.boshu = { profiles: {}, years: {} };
+  const store = DATA.boshu;
+  let rows = C.withStaffIndex(DATA, () => C.boshuRows(DATA, items, DATA.settings, store.years[nextFy], store.profiles));
+  const fileName = `01_募集職種一覧_${fyShort(nextFy)}.xlsx`;
+  const title = `募集職種一覧（${fyShort(nextFy)}年度）`;
+  if (!rows.length) {
+    openModal(title, `<p class="hint">「公募する」にした職がありません。公募職種の表で、判断を「公募する」にしてから作成してください（新規・増員の職は「新規・増員の職を追加」から）。</p>`);
+    return;
+  }
+  openModal(title, `
+    <p class="hint">公募職種で<strong>「公募する」にした職</strong>を、担当課・職種・任用区分・週の時間ごとにまとめた一覧です。総務課の様式「01_募集職種一覧」と同じ列で、Excelは<strong>「${escapeHtml(fyShort(nextFy))}資料」</strong>（備考あり）と<strong>「HP」</strong>（HPに載せる行だけ・備考の列なし）の2枚にします。
+      <strong>職務内容・応募要件</strong>は職種ごとに覚えて翌年度も入ります。申込区分（Ａ－１など）は一覧に入れる行の並びから自動で付けます。</p>
+    <div class="import-source-note">備考には現職者の氏名が入ります（内部資料用）。<strong>HP用のシートには備考の列を出しません。</strong></div>
+    <div id="boshu-summary" class="muted"></div>
+    <div class="table-wrap boshu-wrap"><table class="boshu-table"><thead><tr><th>申込区分</th><th>一覧</th><th>HP</th>${BOSHU_FIELDS.map(([, l]) => `<th>${escapeHtml(l)}</th>`).join('')}<th>並び</th></tr></thead><tbody id="boshu-body"></tbody></table></div>
+    <div class="row-actions end modal-actions">
+      <button type="button" class="btn-secondary" id="boshu-reset">並び順・書き直しを自動の内容に戻す</button>
+      <button type="button" class="btn-secondary" id="boshu-save">保存</button>
+      <button type="button" class="btn-primary" id="boshu-excel">保存してExcelを作成</button>
+    </div>`, { wide: true });
+  const body = document.getElementById('boshu-body');
+  const cell = (r, i, [f, , lines]) => (f === 'count'
+    ? `<td><input type="text" class="boshu-in boshu-count" data-i="${i}" data-f="count" value="${escapeHtml(r.count)}" inputmode="numeric"></td>`
+    : `<td><textarea class="boshu-in" data-i="${i}" data-f="${f}" rows="${lines}">${escapeHtml(r[f])}</textarea></td>`);
+  const render = () => {
+    C.boshuAssignCodes(rows);
+    body.innerHTML = rows.map((r, i) => `<tr class="${r.include ? '' : 'row-muted'}">
+      <td class="center"><strong class="boshu-code">${escapeHtml(r.code || '—')}</strong></td>
+      <td class="center"><input type="checkbox" data-i="${i}" data-f="include"${r.include ? ' checked' : ''} title="一覧に入れる"></td>
+      <td class="center"><input type="checkbox" data-i="${i}" data-f="hp"${r.hp ? ' checked' : ''}${r.include ? '' : ' disabled'} title="HP用のシートにも載せる"></td>
+      ${BOSHU_FIELDS.map((fd) => cell(r, i, fd)).join('')}
+      <td class="center"><button type="button" class="btn-small" data-up="${i}"${i ? '' : ' disabled'} title="上へ">↑</button><button type="button" class="btn-small" data-down="${i}"${i < rows.length - 1 ? '' : ' disabled'} title="下へ">↓</button></td></tr>`).join('');
+    const inc = rows.filter((r) => r.include);
+    const total = inc.reduce((n, r) => n + (Number(r.count) || 0), 0);
+    document.getElementById('boshu-summary').textContent = `一覧に入れる ${inc.length}職種・${total}人（HPに載せる ${inc.filter((r) => r.hp).length}職種）／全${rows.length}職種`;
+  };
+  render();
+  body.addEventListener('input', (e) => {
+    const t = e.target;
+    if (!t.classList.contains('boshu-in')) return;
+    rows[Number(t.dataset.i)][t.dataset.f] = t.value;
+  });
+  body.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.type !== 'checkbox') return;
+    rows[Number(t.dataset.i)][t.dataset.f] = t.checked;
+    render();
+  });
+  body.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-up], button[data-down]');
+    if (!b) return;
+    const i = Number(b.dataset.up != null ? b.dataset.up : b.dataset.down);
+    const j = b.dataset.up != null ? i - 1 : i + 1;
+    if (j < 0 || j >= rows.length) return;
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+    render();
+  });
+  // 保存：職務内容・応募要件は職種ごと、ほかの書き直し・並び順・載せる行は年度ごと（自動の内容と同じものは保存しない）
+  const save = () => {
+    const y = { order: rows.map((r) => r.key), rows: {} };
+    for (const r of rows) {
+      const o = {};
+      if (!r.include) o.include = false;
+      if (!r.hp) o.hp = false;
+      for (const f of ['deptLabel', 'title', 'count', 'kubunLabel', 'remark']) if (String(r[f]) !== String(r.auto[f])) o[f] = r[f];
+      if (Object.keys(o).length) y.rows[r.key] = o;
+      store.profiles[r.profileKey] = { duty: r.duty, requirement: r.requirement };
+    }
+    store.years[nextFy] = y;
+    return saveData();
+  };
+  document.getElementById('boshu-save').onclick = () => { if (save()) showToast('募集職種一覧の内容を保存しました。'); };
+  document.getElementById('boshu-excel').onclick = () => {
+    save();
+    downloadBlob(fileName, new Blob([C.buildBoshuXlsx(rows, nextFy)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    showToast(`${fileName} を作成しました（${fyShort(nextFy)}資料・HP）。`);
+  };
+  document.getElementById('boshu-reset').onclick = () => {
+    if (!confirm('並び順・載せる行・書き直した担当課・職種・人数・任用区分・備考を、自動の内容に戻しますか？（職務内容・応募要件はそのままです）')) return;
+    delete store.years[nextFy];
+    const keep = rows.map((r) => [r.profileKey, { duty: r.duty, requirement: r.requirement }]);
+    keep.forEach(([k, v]) => { store.profiles[k] = v; });
+    rows = C.withStaffIndex(DATA, () => C.boshuRows(DATA, items, DATA.settings, undefined, store.profiles));
+    render();
+  };
+}
 function exportRecruit() {
   const fy = currentFy();
   const { nextFy, auto, manual } = recruitItems(fy);
@@ -10525,6 +10803,7 @@ function init() {
   document.getElementById('btn-intent-shokai').onclick = openShokaiZip;
   document.getElementById('btn-recruit-add').onclick = () => openRecruitForm(null);
   document.getElementById('btn-recruit-export').onclick = exportRecruit;
+  document.getElementById('btn-recruit-boshu').onclick = openBoshuList;
   document.getElementById('btn-reappoint-register').onclick = registerReappoint;
   document.getElementById('btn-reappoint-export').onclick = exportReappoint;
   document.getElementById('retire-filter').onchange = renderRetire;

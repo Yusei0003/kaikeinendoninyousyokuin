@@ -4723,6 +4723,108 @@ function openRecruitForm(pos) {
     return undefined;
   }, { wide: true });
 }
+/* ---------- 募集職種一覧（総務課の様式「01_募集職種一覧」） ---------- */
+/**
+ * 公募職種で「公募する」にした職から、申込区分・担当課・職種・職務内容・募集人数・任用区分・応募要件・備考の一覧を作る。
+ * 職務内容・応募要件は職種ごとに覚えて翌年度も使い、並び順・載せる行・書き直した内容は年度ごとに保存する。
+ */
+const BOSHU_FIELDS = [
+  ['deptLabel', '担当課', 3], ['title', '職種', 2], ['duty', '職務内容', 3], ['count', '募集人数', 0],
+  ['kubunLabel', '任用区分', 2], ['requirement', '応募要件（資格の有無等）', 3], ['remark', '備考（R資料のみ・HPには出さない）', 3],
+];
+function boshuItems(fy) {
+  const { nextFy, auto, manual } = recruitItems(fy);
+  return { nextFy, items: auto.concat(manual).map((x) => ({ ...x, workplace: x.appt ? x.appt.workplace : '' })) };
+}
+function openBoshuList() {
+  const fy = currentFy();
+  const { nextFy, items } = boshuItems(fy);
+  if (!DATA.boshu || typeof DATA.boshu !== 'object') DATA.boshu = { profiles: {}, years: {} };
+  const store = DATA.boshu;
+  let rows = C.withStaffIndex(DATA, () => C.boshuRows(DATA, items, DATA.settings, store.years[nextFy], store.profiles));
+  const fileName = `01_募集職種一覧_${fyShort(nextFy)}.xlsx`;
+  const title = `募集職種一覧（${fyShort(nextFy)}年度）`;
+  if (!rows.length) {
+    openModal(title, `<p class="hint">「公募する」にした職がありません。公募職種の表で、判断を「公募する」にしてから作成してください（新規・増員の職は「新規・増員の職を追加」から）。</p>`);
+    return;
+  }
+  openModal(title, `
+    <p class="hint">公募職種で<strong>「公募する」にした職</strong>を、担当課・職種・任用区分・週の時間ごとにまとめた一覧です。総務課の様式「01_募集職種一覧」と同じ列で、Excelは<strong>「${escapeHtml(fyShort(nextFy))}資料」</strong>（備考あり）と<strong>「HP」</strong>（HPに載せる行だけ・備考の列なし）の2枚にします。
+      <strong>職務内容・応募要件</strong>は職種ごとに覚えて翌年度も入ります。申込区分（Ａ－１など）は一覧に入れる行の並びから自動で付けます。</p>
+    <div class="import-source-note">備考には現職者の氏名が入ります（内部資料用）。<strong>HP用のシートには備考の列を出しません。</strong></div>
+    <div id="boshu-summary" class="muted"></div>
+    <div class="table-wrap boshu-wrap"><table class="boshu-table"><thead><tr><th>申込区分</th><th>一覧</th><th>HP</th>${BOSHU_FIELDS.map(([, l]) => `<th>${escapeHtml(l)}</th>`).join('')}<th>並び</th></tr></thead><tbody id="boshu-body"></tbody></table></div>
+    <div class="row-actions end modal-actions">
+      <button type="button" class="btn-secondary" id="boshu-reset">並び順・書き直しを自動の内容に戻す</button>
+      <button type="button" class="btn-secondary" id="boshu-save">保存</button>
+      <button type="button" class="btn-primary" id="boshu-excel">保存してExcelを作成</button>
+    </div>`, { wide: true });
+  const body = document.getElementById('boshu-body');
+  const cell = (r, i, [f, , lines]) => (f === 'count'
+    ? `<td><input type="text" class="boshu-in boshu-count" data-i="${i}" data-f="count" value="${escapeHtml(r.count)}" inputmode="numeric"></td>`
+    : `<td><textarea class="boshu-in" data-i="${i}" data-f="${f}" rows="${lines}">${escapeHtml(r[f])}</textarea></td>`);
+  const render = () => {
+    C.boshuAssignCodes(rows);
+    body.innerHTML = rows.map((r, i) => `<tr class="${r.include ? '' : 'row-muted'}">
+      <td class="center"><strong class="boshu-code">${escapeHtml(r.code || '—')}</strong></td>
+      <td class="center"><input type="checkbox" data-i="${i}" data-f="include"${r.include ? ' checked' : ''} title="一覧に入れる"></td>
+      <td class="center"><input type="checkbox" data-i="${i}" data-f="hp"${r.hp ? ' checked' : ''}${r.include ? '' : ' disabled'} title="HP用のシートにも載せる"></td>
+      ${BOSHU_FIELDS.map((fd) => cell(r, i, fd)).join('')}
+      <td class="center"><button type="button" class="btn-small" data-up="${i}"${i ? '' : ' disabled'} title="上へ">↑</button><button type="button" class="btn-small" data-down="${i}"${i < rows.length - 1 ? '' : ' disabled'} title="下へ">↓</button></td></tr>`).join('');
+    const inc = rows.filter((r) => r.include);
+    const total = inc.reduce((n, r) => n + (Number(r.count) || 0), 0);
+    document.getElementById('boshu-summary').textContent = `一覧に入れる ${inc.length}職種・${total}人（HPに載せる ${inc.filter((r) => r.hp).length}職種）／全${rows.length}職種`;
+  };
+  render();
+  body.addEventListener('input', (e) => {
+    const t = e.target;
+    if (!t.classList.contains('boshu-in')) return;
+    rows[Number(t.dataset.i)][t.dataset.f] = t.value;
+  });
+  body.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.type !== 'checkbox') return;
+    rows[Number(t.dataset.i)][t.dataset.f] = t.checked;
+    render();
+  });
+  body.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-up], button[data-down]');
+    if (!b) return;
+    const i = Number(b.dataset.up != null ? b.dataset.up : b.dataset.down);
+    const j = b.dataset.up != null ? i - 1 : i + 1;
+    if (j < 0 || j >= rows.length) return;
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+    render();
+  });
+  // 保存：職務内容・応募要件は職種ごと、ほかの書き直し・並び順・載せる行は年度ごと（自動の内容と同じものは保存しない）
+  const save = () => {
+    const y = { order: rows.map((r) => r.key), rows: {} };
+    for (const r of rows) {
+      const o = {};
+      if (!r.include) o.include = false;
+      if (!r.hp) o.hp = false;
+      for (const f of ['deptLabel', 'title', 'count', 'kubunLabel', 'remark']) if (String(r[f]) !== String(r.auto[f])) o[f] = r[f];
+      if (Object.keys(o).length) y.rows[r.key] = o;
+      store.profiles[r.profileKey] = { duty: r.duty, requirement: r.requirement };
+    }
+    store.years[nextFy] = y;
+    return saveData();
+  };
+  document.getElementById('boshu-save').onclick = () => { if (save()) showToast('募集職種一覧の内容を保存しました。'); };
+  document.getElementById('boshu-excel').onclick = () => {
+    save();
+    downloadBlob(fileName, new Blob([C.buildBoshuXlsx(rows, nextFy)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    showToast(`${fileName} を作成しました（${fyShort(nextFy)}資料・HP）。`);
+  };
+  document.getElementById('boshu-reset').onclick = () => {
+    if (!confirm('並び順・載せる行・書き直した担当課・職種・人数・任用区分・備考を、自動の内容に戻しますか？（職務内容・応募要件はそのままです）')) return;
+    delete store.years[nextFy];
+    const keep = rows.map((r) => [r.profileKey, { duty: r.duty, requirement: r.requirement }]);
+    keep.forEach(([k, v]) => { store.profiles[k] = v; });
+    rows = C.withStaffIndex(DATA, () => C.boshuRows(DATA, items, DATA.settings, undefined, store.profiles));
+    render();
+  };
+}
 function exportRecruit() {
   const fy = currentFy();
   const { nextFy, auto, manual } = recruitItems(fy);
@@ -5550,6 +5652,7 @@ function init() {
   document.getElementById('btn-intent-shokai').onclick = openShokaiZip;
   document.getElementById('btn-recruit-add').onclick = () => openRecruitForm(null);
   document.getElementById('btn-recruit-export').onclick = exportRecruit;
+  document.getElementById('btn-recruit-boshu').onclick = openBoshuList;
   document.getElementById('btn-reappoint-register').onclick = registerReappoint;
   document.getElementById('btn-reappoint-export').onclick = exportReappoint;
   document.getElementById('retire-filter').onchange = renderRetire;

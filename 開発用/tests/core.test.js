@@ -1520,3 +1520,63 @@ test('速くするための索引：職員ごとの任用の索引を使って�
   assert.strictEqual(C.parseISO('2026-02-30'), null);
   assert.strictEqual(C.parseISO('2026-02-30'), null);
 });
+
+test('募集職種一覧：公募する職を担当課・職種・任用区分ごとにまとめ、総務課の様式（R資料・HP）のExcelを作る', () => {
+  const X = require('../vendor/xlsx.core.min.js');
+  const d = baseData();
+  d.staff.push({ id: 'p1', name: '架空 一子' }, { id: 'p2', name: '架空 二子' }, { id: 'p3', name: '架空 三子' });
+  const ap = (id, staffId, o) => ({ id, staffId, workplace: '', ...o });
+  const items = [
+    // 子ども未来課（保育所）の保育士：フル2人（後任）＋新規1人、パート1人
+    { kind: 'auto', dept: '福祉部子ども未来課', deptCode: '300', title: '保育士', kubun: 'full', hours: 38.75, count: 1, decision: 'public', appt: ap('a1', 'p1', { workplace: '小友保育所' }) },
+    { kind: 'auto', dept: '福祉部子ども未来課', deptCode: '300', title: '保育士', kubun: 'full', hours: 38.75, count: 1, decision: 'public', appt: ap('a2', 'p2', { workplace: '気仙保育所' }) },
+    { kind: 'manual', dept: '福祉部子ども未来課', deptCode: '300', title: '保育士', kubun: 'full', hours: '', count: 1, decision: 'public', workplace: '小友保育所' },
+    { kind: 'auto', dept: '福祉部子ども未来課', deptCode: '300', title: '保育士', kubun: 'part_monthly', hours: 35, count: 1, decision: 'public', appt: ap('a3', 'p3', { workplace: '小友保育所' }) },
+    // 子ども未来課（本課）：新規2人
+    { kind: 'manual', dept: '福祉部子ども未来課', deptCode: '300', title: '子育て相談員', kubun: 'part_monthly', hours: 30, count: 2, decision: 'public' },
+    // 総務課：新規1人（パート30時間）・公募しない職は出さない
+    { kind: 'manual', dept: '総務部総務課', deptCode: '100', title: '事務補助員', kubun: 'part_monthly', hours: 30, count: 1, decision: 'public' },
+    { kind: 'manual', dept: '総務部総務課', deptCode: '100', title: '運転手', kubun: 'part_monthly', hours: 30, count: 1, decision: 'none' },
+  ];
+  let rows = C.boshuRows(d, items, d.settings, undefined, {});
+  assert.deepStrictEqual(rows.map((r) => [r.code, r.deptLabel, r.title, r.count, r.kubunLabel]), [
+    ['Ａ－１', '総務部\n総務課', '事務補助員', 1, 'パートタイム\n（週30時間）'],
+    ['Ｂ－１', '福祉部\n子ども未来課', '子育て相談員', 2, 'パートタイム\n（週30時間）'],
+    ['Ｃ－１', '福祉部\n子ども未来課\n（保育所）', '保育士', 3, 'フルタイム\n（週38.75時間）'],
+    ['Ｃ－２', '福祉部\n子ども未来課\n（保育所）', '保育士', 1, 'パートタイム\n（週35時間）'],
+  ]);
+  assert.deepStrictEqual(rows.map((r) => r.remark), ['新規', '新規2人', '（再公募）\n架空 一子\n架空 二子\n新規1人', '（再公募）\n架空 三子']);
+  assert.ok(rows.every((r) => r.requirement === C.BOSHU_DEFAULT_REQUIREMENT && r.duty === ''));
+  // 保存した内容：並び順・一覧から外す行・HPに載せない行・書き直し、職種ごとの職務内容・応募要件
+  const saved = {
+    order: [rows[2].key, rows[3].key],
+    rows: { [rows[0].key]: { include: false }, [rows[3].key]: { hp: false, remark: '（再公募）' }, [rows[2].key]: { count: 2 } },
+  };
+  const profiles = { [rows[2].profileKey]: { duty: '保育業務', requirement: '・普通自動車運転免許\n・保育士又は子育て支援員' } };
+  rows = C.boshuRows(d, items, d.settings, saved, profiles);
+  assert.deepStrictEqual(rows.map((r) => [r.code, r.title, r.count, r.include, r.hp]), [
+    ['Ａ－１', '保育士', 2, true, true], ['Ａ－２', '保育士', 1, true, false], ['', '事務補助員', 1, false, true], ['Ｂ－１', '子育て相談員', 2, true, true],
+  ]);
+  assert.strictEqual(rows[0].duty, '保育業務');
+  assert.strictEqual(rows[1].duty, '保育業務'); // 同じ職種（フル・パート）で共通
+  assert.strictEqual(rows[1].remark, '（再公募）');
+  // Excel：R資料（備考あり）と HP（HPに載せる行・備考の列なし）
+  const wb = X.read(C.buildBoshuXlsx(rows, 2027), { type: 'array', cellNF: true });
+  assert.deepStrictEqual(wb.SheetNames, ['R9資料', 'HP']);
+  const r9 = X.utils.sheet_to_json(wb.Sheets['R9資料'], { header: 1, defval: '' });
+  assert.deepStrictEqual(r9[0], C.BOSHU_HEADERS);
+  assert.strictEqual(r9.length, 4); // 見出し＋3行（外した行は入れない）
+  assert.deepStrictEqual(r9[1].slice(0, 5), ['Ａ－１', '福祉部\n子ども未来課\n（保育所）', '保育士', '保育業務', 2]);
+  assert.strictEqual(wb.Sheets['R9資料'].E2.z, '#,##0"人"');
+  assert.strictEqual(wb.Sheets['R9資料'].E2.w, '2人');
+  assert.strictEqual(r9[1][7], '（再公募）\n架空 一子\n架空 二子\n新規1人');
+  const hp = X.utils.sheet_to_json(wb.Sheets.HP, { header: 1, defval: '' });
+  assert.deepStrictEqual(hp[0], C.BOSHU_HEADERS.slice(0, 7));
+  assert.deepStrictEqual(hp.map((r) => r[0]), ['申込区分', 'Ａ－１', 'Ｂ－１']);
+  assert.ok(hp.every((r) => r.length <= 7)); // 氏名の入る備考は HP に出さない
+  assert.ok(!JSON.stringify(hp).includes('架空'));
+  // 記号・担当課の表示
+  assert.deepStrictEqual([C.boshuCode(0, 1), C.boshuCode(25, 3), C.boshuCode(26, 12)], ['Ａ－１', 'Ｚ－３', 'ＡＡ－１２']);
+  assert.deepStrictEqual(['教育委員会事務局学校教育課', '農業委員会事務局', '市民課'].map((x) => C.boshuDeptLabel(x)), ['教育委員会事務局\n学校教育課', '農業委員会事務局', '市民課']);
+  assert.strictEqual(C.boshuKubunLabel('part_monthly', ''), 'パートタイム');
+});
