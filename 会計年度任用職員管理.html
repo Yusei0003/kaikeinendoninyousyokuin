@@ -917,6 +917,9 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
 #appoint-search { width: 19em; max-width: 100%; }
 td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+/* メニューの表示（設定） */
+.check-line { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+
 </style>
 </head>
 <body>
@@ -925,7 +928,7 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
   <div class="header-row">
     <div>
       <h1>会計年度任用職員 一元管理</h1>
-      <p class="subtitle">任用・人事評価・採用試験をまとめて管理します。データはこの端末のブラウザ内に保存され、外部とは通信しません（LGWAN端末でそのまま使えます）。</p>
+      <p class="subtitle">任用・人事評価・公募職種をまとめて管理します。データはこの端末のブラウザ内に保存され、外部とは通信しません（LGWAN端末でそのまま使えます）。</p>
     </div>
     <button class="btn-secondary header-backup" id="btn-header-backup" title="バックアップを保存（Ctrl＋S）">💾 バックアップ</button>
     <select id="global-fy" class="hidden" aria-label="対象年度"></select>
@@ -964,9 +967,9 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
       <button class="tab-btn" data-tab="reappoint">再度の任用</button>
       <button class="tab-btn" data-tab="yearend">年度替わり事務</button>
     </div>
-    <div class="tab-group" data-group="evalexam"><span class="tab-group-label">評価・採用</span>
+    <div class="tab-group" data-group="evalexam"><span class="tab-group-label" id="evalexam-label">評価</span>
       <button class="tab-btn" data-tab="eval">人事評価</button>
-      <button class="tab-btn" data-tab="exam">採用試験</button>
+      <button class="tab-btn" data-tab="exam" hidden>採用試験</button>
     </div>
     <div class="tab-group" data-group="settings"><span class="tab-group-label">設定等</span>
       <button class="tab-btn" data-tab="import">Excel取込</button>
@@ -1031,7 +1034,7 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
       <h2>人事評価が未入力の職員（対象年度）</h2>
       <div id="home-missing-eval"></div>
     </div>
-    <div class="card">
+    <div class="card" id="home-exams-card" hidden>
       <h2>実施中の採用試験</h2>
       <div id="home-exams"></div>
     </div>
@@ -1134,7 +1137,7 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
           <button class="btn-secondary" id="btn-recruit-export">整理表をExcelに書き出す</button>
         </div>
       </div>
-      <p class="hint">翌年度に公募が必要となる職を整理します。現職者が残らない（退職・不可・希望しない）職と、3年目で公募となる職は自動で挙がります。任用希望調査で出た新規・増員の職は手入力で追加します。職ごとに「公募する／しない」を決め、まとめ表から採用試験を作成できます（市マニュアル第Ⅷ章1：〜11月中旬 公募職種及び勤務条件の決定）。</p>
+      <p class="hint">翌年度に公募が必要となる職を整理します。現職者が残らない（退職・不可・希望しない）職と、3年目で公募となる職は自動で挙がります。任用希望調査で出た新規・増員の職は手入力で追加します。職ごとに「公募する／しない」を決め、「募集職種一覧（様式）を作成」で公募職種と勤務条件の案内（Excel）を作ります（市マニュアル第Ⅷ章1：〜11月中旬 公募職種及び勤務条件の決定）。</p>
       <h3>現職者が残らない・公募となる職（自動）</h3>
       <div class="row-actions person-search"><label>現職者 <input type="search" id="recruit-search" data-person-filter="recruit" placeholder="職員番号・氏名・かなで検索"></label><strong role="status"></strong><small class="muted">絞り込んでも集計・Excel出力の範囲は変わりません。</small></div>
       <div id="recruit-needs"></div>
@@ -1381,6 +1384,11 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
       <form id="settings-form" class="grid-form"></form>
       <button class="btn-primary" id="btn-settings-save">設定を保存</button>
     </div>
+    <div class="card">
+      <h2>メニューの表示</h2>
+      <label class="check-line"><input type="checkbox" id="set-showExamTab"> 「採用試験」タブ（試験・選考の得点入力と合格者の任用登録）を表示する</label>
+      <p class="hint">総務課では試験の点数の取りまとめをしないため、通常は表示しません。表示しなくても、登録済みの試験・応募者のデータは消えず、バックアップと「全データをExcelに書き出す」に含まれます。</p>
+    </div>
     <div class="card danger-zone">
       <h2>データの消去</h2>
       <p class="hint">担当交代で端末を引き渡すときなどに使います。先にバックアップを保存してください。</p>
@@ -1398,11 +1406,11 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
         <li><strong>職員台帳</strong>：職員の一覧です。氏名を押すと経歴（働き始め、勤続、年度ごとの所属・職名と変更点、人事評価、応募歴）を確認できます。</li>
         <li><strong>任用一覧</strong>（起動時の画面）：総務課の任用一覧と同じ項目で年度ごとの任用を管理します。「台帳にいる職員の任用を登録」で、<strong>職員を番号・氏名・かなで検索して選ぶと、前回の任用（所属・業務内容・区分・勤務時間・報酬など）を引き継ぎ</strong>、採用方法と年目も入ります。変わったところだけ直して登録します。給料・報酬額、支給日、期末手当、年休、社会保険、雇保／退手、切替時期は<strong>判定で自動入力</strong>されます（書き換えた項目は「手入力」になり、「判定どおりにする」で戻せます）。新規採用で同じ所属・業務内容の任用があれば、その区分・勤務時間・報酬に合わせられます。所属・業務内容・就業場所は過去の入力から候補が出て、所属CDを入れると所属名も入ります。何人も続けて登録するときは「登録して続けて入力」、Ctrl＋Enterで登録できます。年度途中の延長は「任期更新」を使います。</li>
         <li><strong>年目・任用意向</strong>：職員ごとに3年周期の何年目か・公募年度・勤続を確認し、本人の希望をその場で選んで入力します（再度の任用の可否は年目で判定：3年目でなければ可）（1月の再度の任用に関する通知の準備）。</li>
-        <li><strong>公募職種</strong>：残らない職員・3年目の職員の職と、任用希望調査で出た新規・増員の職を整理し、公募する職種と人数をまとめます。まとめ表から採用試験を作成できます（11月の公募職種の決定）。</li>
+        <li><strong>公募職種</strong>：残らない職員・3年目の職員の職と、任用希望調査で出た新規・増員の職を整理し、公募する職種と人数をまとめ、「募集職種一覧（様式）を作成」で総務課の様式のExcelを作ります（11月の公募職種の決定）。</li>
         <li><strong>再度の任用</strong>：3年目でなく（再度の任用が可）、本人が「希望する」職員の一覧です。チェックして翌年度に登録すると、前年度の条件を引き継いだ任用がまとめてできます。社会保険・雇保／退手・切替時期・年休などは翌年度の判定で入ります。1人ずつ確かめたいときは「内容を見て登録」、登録後は「編集」で直せます（任用一覧の「翌年度の任用をまとめて作成」からも開けます）（3月の任用一覧の作成）。</li>
         <li><strong>給与改定</strong>：「設定・バックアップ」の「給料表（給与改定）」で、人事システムの給料表を適用日つきで取り込みます。任用に給料表・級・号を登録しておくと基礎額が給料表から入り、改定後の給料表を取り込むと、適用日以後の任用の基礎額・給料・報酬額が新しい額になります（取込前に変わる任用と差額を確認できます）。</li>
         <li><strong>退職・残留</strong>：翌年度に残る人・残らない人を一覧で確認し、任期満了・自己都合などの退職と退職手続きの進み具合を記録します。離職票は「希望する」を選んだ人だけ送付をチェックできます。</li>
-        <li><strong>人事評価・採用試験</strong>：評語の入力、試験・選考の得点入力と合格者の任用登録を行います。</li>
+        <li><strong>人事評価</strong>：評語と本人の希望を入力します。試験・選考の得点を管理する「採用試験」タブは通常は表示しません（「設定・バックアップ」の「メニューの表示」で表示できます）。</li>
         <li><strong>バックアップ</strong>：作業の終わりに「設定・バックアップ」から保存してください。前回から一定日数が経過すると画面上部に警告が出ます。</li>
       </ol>
       <h3>注意事項</h3>
@@ -1532,6 +1540,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     fullTimeWeeklyHours: 38.75,
     // 公募によらない再度の任用の上限回数（市マニュアル第Ⅷ章2：原則連続2回・最長3会計年度）
     reappointLimit: 2,
+    // 採用試験（試験・選考の点数管理）タブを表示するか。総務課は点数の取りまとめをしないため、既定は表示しない
+    showExamTab: false,
     // この時間以上・フル未満のパートは勤務時間設定の説明が必要（市マニュアル第Ⅱ章2：週35時間以上）
     explainHoursFrom: 35,
     // 報酬の算定式の除数（市マニュアル第Ⅲ章2）
@@ -5422,9 +5432,10 @@ function warmNext() {
   warmTimer = null;
   if (!document.getElementById('modal').classList.contains('hidden') || isTyping()) { scheduleWarm(1500); return; }
   const cur = activeTab();
-  let tab = WARM_ORDER.find((t) => t !== cur && staleTabs.has(t));
+  const skip = (t) => t === cur || (t === 'exam' && !examTabShown());
+  let tab = WARM_ORDER.find((t) => !skip(t) && staleTabs.has(t));
   let job = 'render';
-  if (!tab && CAN_KEEP_LAYOUT) { tab = WARM_ORDER.find((t) => t !== cur && !laidOut.has(t)); job = 'layout'; }
+  if (!tab && CAN_KEEP_LAYOUT) { tab = WARM_ORDER.find((t) => !skip(t) && !laidOut.has(t)); job = 'layout'; }
   if (!tab) return;
   const run = () => {
     if (job === 'render') refreshStaleTab(tab);
@@ -6027,6 +6038,7 @@ function bindCombo(f) {
 function initTabs() {
   const buttons = document.querySelectorAll('.tab-btn');
   const activate = (tab) => {
+    if (tab === 'exam' && !examTabShown()) tab = 'home';
     buttons.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`));
     saveUi({ tab });
@@ -6248,7 +6260,7 @@ function renderHomeBody() {
     stat(`${C.fyLabel(fy)} 要確認の任用`, `${issueCount}件`, 'appoint', issueCount ? 'warn' : ''),
     stat(`${C.fyLabel(fy)} 評価未入力`, `${missing.length}人`, 'eval', missing.length ? 'warn' : ''),
     stat('90日以内の手続き', `${procs.length}件`, 'home', procs.length ? 'warn' : ''),
-    stat('実施中の試験', `${openExams.length}件`, 'exam'),
+    examTabShown() ? stat('実施中の試験', `${openExams.length}件`, 'exam') : '',
   ].join('');
   document.querySelectorAll('#home-stats [data-goto]').forEach((b) => (b.onclick = () => window.activateTab(b.dataset.goto)));
 
@@ -6586,11 +6598,11 @@ function openStaffDetail(staffId) {
     ${tableHtml(['年度', ...DATA.settings.evalItems, '総合', '再度の任用の可否', '本人の希望', '評価者'], evs.map((e) =>
       `<tr><td>${C.fyLabel(Number(e.fiscalYear))}</td>${DATA.settings.evalItems.map((it) => `<td>${escapeHtml((e.items || {})[it] || '')}</td>`).join('')}
        <td>${escapeHtml(e.overall)}</td><td>${eligLabelFor(e.staffId, Number(e.fiscalYear)) || '—'}</td><td>${C.WISH_LABEL[e.wish || '']}</td><td>${escapeHtml(e.evaluator)}</td></tr>`), '評価の記録はありません。')}
-    <h4>採用試験の応募歴</h4>
+    ${!examTabShown() && !apps.length ? '' : `<h4>採用試験の応募歴</h4>
     ${tableHtml(['試験', '結果'], apps.map((a) => {
       const ex = DATA.exams.find((x) => x.id === a.examId);
       return `<tr><td>${escapeHtml(ex ? ex.name : '（削除済み）')}</td><td>${C.RESULT_LABEL[a.result || 'pending']}</td></tr>`;
-    }), '応募歴はありません。')}
+    }), '応募歴はありません。')}`}
     ${s.note ? `<h4>備考</h4><p>${escapeHtml(s.note)}</p>` : ''}
     <div class="row-actions end">
       <button class="btn-secondary" id="detail-edit-staff">基本情報を編集</button>
@@ -9168,7 +9180,7 @@ const LAWS = [
     title: '地方公務員法 第22条の2（会計年度任用職員の採用の方法等）',
     url: 'https://laws.e-gov.go.jp/law/325AC0000000261',
     uses: [
-      '会計年度任用職員の採用は競争試験又は選考による → 「採用試験」タブ',
+      '会計年度任用職員の採用は競争試験又は選考による → 公募職種タブ（募集職種一覧で公募職種・勤務条件を案内。点数管理の「採用試験」タブは設定で表示）',
       '区分：第1項第1号（パートタイム：週勤務時間が常勤より短い）／第1項第2号（フルタイム：常勤と同一） → 任用の区分・勤務時間の点検',
       '任期は採用の日から同日の属する会計年度の末日までの範囲内で任命権者が定め、任期を明示する → 任期の点検・明示書',
       '勤務実績を考慮した上で、その範囲内で任期を更新できる → 「任期更新」',
@@ -9220,7 +9232,7 @@ const LAWS = [
       '第Ⅶ章1・2：社会保険（週29時間以上＝共済短期＋厚生年金、フルは12月経過で共済組合）、雇用保険（週20時間以上かつ31日以上、フルは6月経過で退職手当） → 保険の判定（切替日の数え方は【国】地方公務員等共済組合法・総合事務組合 退職手当支給条例第2条による）',
       '第Ⅶ章4：健康診断・ストレスチェック（任用1年かつ週29時間以上） → 判定表示',
       '第Ⅶ章5：人事評価（任期・フル/パートにかかわらず対象。任用の優先権は与えない） → 人事評価タブ',
-      '第Ⅷ章1：選考・任用のスケジュール、合格者の提出書類 → 採用試験タブ・ホームの年間スケジュール',
+      '第Ⅷ章1：選考・任用のスケジュール、合格者の提出書類 → 公募職種タブ（募集職種一覧）・ホームの年間スケジュール',
       '第Ⅷ章2：再度の任用は人事評価の結果に基づき判断。公募によらない再度の任用は原則連続2回（最長3会計年度）まで → 次年度の任用案・上限の点検',
     ],
     status: '',
@@ -9519,7 +9531,7 @@ function exportAll() {
     { name: '職員台帳', rows: staffRows },
     ...[...new Set(DATA.appointments.filter((a) => a.start).map((a) => C.fiscalYearOf(a.start)))].sort().map((fy) => ({ name: `任用一覧_${C.fyLabel(fy)}`, rows: C.ninyoIchiranRows(DATA, fy, DATA.settings) })),
     { name: '人事評価', rows: evRows },
-    { name: '採用試験', rows: exRows },
+    ...(examTabShown() || DATA.exams.length ? [{ name: '採用試験', rows: exRows }] : []),
   ]);
 }
 
@@ -10000,14 +10012,14 @@ function renderRecruitSummary(nextFy, auto, manual) {
   const groups = recruitGroups(auto.concat(manual));
   const undecided = auto.concat(manual).filter((x) => x.decision === '').length;
   document.getElementById('recruit-summary').innerHTML = (undecided ? `<p class="warn-text">判断が「未定」の職が${undecided}件あります。</p>` : '') + tableHtml(
-    ['所属', '業務内容', '区分', '時間/週', '募集人数', '内訳', '採用試験'],
+    ['所属', '業務内容', '区分', '時間/週', '募集人数', '内訳', ...(examTabShown() ? ['採用試験'] : [])],
     groups.map((g, i) => {
       const examName = `${C.fyLabel(nextFy)} ${g.dept} ${g.title} 採用選考`;
       const exists = DATA.exams.find((e) => e.name === examName);
       return `<tr><td>${escapeHtml(g.dept)}</td><td>${escapeHtml(g.title)}</td><td>${C.KUBUN_LABEL[g.kubun] || ''}</td><td>${[...g.hours].map(escapeHtml).join('・')}</td>
         <td><strong>${g.count}人</strong></td>
         <td><small>${g.sources.map((s) => (s.kind === 'auto' ? `${escapeHtml(staffLabel(s.appt.staffId))}の後任` : `新規・増員${s.count}人`)).join('、')}</small></td>
-        <td>${exists ? `<button class="btn-small" data-goto-exam="${exists.id}">作成済み（開く）</button>` : `<button class="btn-small" data-make-exam="${i}">採用試験を作成</button>`}</td></tr>`;
+        ${!examTabShown() ? '' : `<td>${exists ? `<button class="btn-small" data-goto-exam="${exists.id}">作成済み（開く）</button>` : `<button class="btn-small" data-make-exam="${i}">採用試験を作成</button>`}</td>`}</tr>`;
     }),
     '公募する職はありません。',
   );
@@ -11153,9 +11165,24 @@ function renderJoukinCalc() {
  * 描き直し。見えているもの（画面上部と今のタブ）だけ描き直し、ほかのタブは開いたときに描き直す。
  * 入力の画面（モーダル）が開いている間は今のタブも待ち、閉じたときに描き直す（保存のたびに15画面を描き直さない）
  */
+/** 採用試験（点数管理）タブを表示するか（設定・バックアップの「メニューの表示」） */
+function examTabShown() { return !!(DATA && DATA.settings && DATA.settings.showExamTab); }
+function applyExamTabVisibility() {
+  const on = examTabShown();
+  const btn = document.querySelector('.tab-btn[data-tab="exam"]');
+  if (btn) btn.hidden = !on;
+  const label = document.getElementById('evalexam-label');
+  if (label) label.textContent = on ? '評価・採用' : '評価';
+  const card = document.getElementById('home-exams-card');
+  if (card) card.hidden = !on;
+  const box = document.getElementById('set-showExamTab');
+  if (box) box.checked = on;
+  if (!on && activeTab() === 'exam') window.activateTab('home');
+}
 function renderAll() {
   Object.keys(TAB_RENDERERS).forEach((t) => staleTabs.add(t));
   headerStale = false;
+  applyExamTabVisibility();
   renderFyChips();
   renderBackupBanner();
   renderGuide();
@@ -11280,6 +11307,11 @@ function init() {
   document.getElementById('restore-file').onchange = (e) => { if (e.target.files[0]) doRestore(e.target.files[0]); e.target.value = ''; };
   document.getElementById('btn-export-all').onclick = exportAll;
   document.getElementById('btn-settings-save').onclick = saveSettings;
+  document.getElementById('set-showExamTab').onchange = (e) => {
+    DATA.settings.showExamTab = e.target.checked;
+    if (!saveData()) { DATA.settings.showExamTab = !e.target.checked; e.target.checked = !e.target.checked; applyExamTabVisibility(); return; }
+    showToast(e.target.checked ? '「採用試験」タブを表示しました（評価のグループ）。' : '「採用試験」タブを表示しないようにしました（データは残っています）。');
+  };
   document.getElementById('btn-clear-all').onclick = () => {
     if (!confirm('この端末に保存されているデータをすべて消去します。バックアップは保存しましたか？')) return;
     if (!confirm('本当に消去しますか？元に戻せません。')) return;

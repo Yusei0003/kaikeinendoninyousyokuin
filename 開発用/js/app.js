@@ -158,9 +158,10 @@ function warmNext() {
   warmTimer = null;
   if (!document.getElementById('modal').classList.contains('hidden') || isTyping()) { scheduleWarm(1500); return; }
   const cur = activeTab();
-  let tab = WARM_ORDER.find((t) => t !== cur && staleTabs.has(t));
+  const skip = (t) => t === cur || (t === 'exam' && !examTabShown());
+  let tab = WARM_ORDER.find((t) => !skip(t) && staleTabs.has(t));
   let job = 'render';
-  if (!tab && CAN_KEEP_LAYOUT) { tab = WARM_ORDER.find((t) => t !== cur && !laidOut.has(t)); job = 'layout'; }
+  if (!tab && CAN_KEEP_LAYOUT) { tab = WARM_ORDER.find((t) => !skip(t) && !laidOut.has(t)); job = 'layout'; }
   if (!tab) return;
   const run = () => {
     if (job === 'render') refreshStaleTab(tab);
@@ -763,6 +764,7 @@ function bindCombo(f) {
 function initTabs() {
   const buttons = document.querySelectorAll('.tab-btn');
   const activate = (tab) => {
+    if (tab === 'exam' && !examTabShown()) tab = 'home';
     buttons.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`));
     saveUi({ tab });
@@ -984,7 +986,7 @@ function renderHomeBody() {
     stat(`${C.fyLabel(fy)} 要確認の任用`, `${issueCount}件`, 'appoint', issueCount ? 'warn' : ''),
     stat(`${C.fyLabel(fy)} 評価未入力`, `${missing.length}人`, 'eval', missing.length ? 'warn' : ''),
     stat('90日以内の手続き', `${procs.length}件`, 'home', procs.length ? 'warn' : ''),
-    stat('実施中の試験', `${openExams.length}件`, 'exam'),
+    examTabShown() ? stat('実施中の試験', `${openExams.length}件`, 'exam') : '',
   ].join('');
   document.querySelectorAll('#home-stats [data-goto]').forEach((b) => (b.onclick = () => window.activateTab(b.dataset.goto)));
 
@@ -1322,11 +1324,11 @@ function openStaffDetail(staffId) {
     ${tableHtml(['年度', ...DATA.settings.evalItems, '総合', '再度の任用の可否', '本人の希望', '評価者'], evs.map((e) =>
       `<tr><td>${C.fyLabel(Number(e.fiscalYear))}</td>${DATA.settings.evalItems.map((it) => `<td>${escapeHtml((e.items || {})[it] || '')}</td>`).join('')}
        <td>${escapeHtml(e.overall)}</td><td>${eligLabelFor(e.staffId, Number(e.fiscalYear)) || '—'}</td><td>${C.WISH_LABEL[e.wish || '']}</td><td>${escapeHtml(e.evaluator)}</td></tr>`), '評価の記録はありません。')}
-    <h4>採用試験の応募歴</h4>
+    ${!examTabShown() && !apps.length ? '' : `<h4>採用試験の応募歴</h4>
     ${tableHtml(['試験', '結果'], apps.map((a) => {
       const ex = DATA.exams.find((x) => x.id === a.examId);
       return `<tr><td>${escapeHtml(ex ? ex.name : '（削除済み）')}</td><td>${C.RESULT_LABEL[a.result || 'pending']}</td></tr>`;
-    }), '応募歴はありません。')}
+    }), '応募歴はありません。')}`}
     ${s.note ? `<h4>備考</h4><p>${escapeHtml(s.note)}</p>` : ''}
     <div class="row-actions end">
       <button class="btn-secondary" id="detail-edit-staff">基本情報を編集</button>
@@ -3904,7 +3906,7 @@ const LAWS = [
     title: '地方公務員法 第22条の2（会計年度任用職員の採用の方法等）',
     url: 'https://laws.e-gov.go.jp/law/325AC0000000261',
     uses: [
-      '会計年度任用職員の採用は競争試験又は選考による → 「採用試験」タブ',
+      '会計年度任用職員の採用は競争試験又は選考による → 公募職種タブ（募集職種一覧で公募職種・勤務条件を案内。点数管理の「採用試験」タブは設定で表示）',
       '区分：第1項第1号（パートタイム：週勤務時間が常勤より短い）／第1項第2号（フルタイム：常勤と同一） → 任用の区分・勤務時間の点検',
       '任期は採用の日から同日の属する会計年度の末日までの範囲内で任命権者が定め、任期を明示する → 任期の点検・明示書',
       '勤務実績を考慮した上で、その範囲内で任期を更新できる → 「任期更新」',
@@ -3956,7 +3958,7 @@ const LAWS = [
       '第Ⅶ章1・2：社会保険（週29時間以上＝共済短期＋厚生年金、フルは12月経過で共済組合）、雇用保険（週20時間以上かつ31日以上、フルは6月経過で退職手当） → 保険の判定（切替日の数え方は【国】地方公務員等共済組合法・総合事務組合 退職手当支給条例第2条による）',
       '第Ⅶ章4：健康診断・ストレスチェック（任用1年かつ週29時間以上） → 判定表示',
       '第Ⅶ章5：人事評価（任期・フル/パートにかかわらず対象。任用の優先権は与えない） → 人事評価タブ',
-      '第Ⅷ章1：選考・任用のスケジュール、合格者の提出書類 → 採用試験タブ・ホームの年間スケジュール',
+      '第Ⅷ章1：選考・任用のスケジュール、合格者の提出書類 → 公募職種タブ（募集職種一覧）・ホームの年間スケジュール',
       '第Ⅷ章2：再度の任用は人事評価の結果に基づき判断。公募によらない再度の任用は原則連続2回（最長3会計年度）まで → 次年度の任用案・上限の点検',
     ],
     status: '',
@@ -4255,7 +4257,7 @@ function exportAll() {
     { name: '職員台帳', rows: staffRows },
     ...[...new Set(DATA.appointments.filter((a) => a.start).map((a) => C.fiscalYearOf(a.start)))].sort().map((fy) => ({ name: `任用一覧_${C.fyLabel(fy)}`, rows: C.ninyoIchiranRows(DATA, fy, DATA.settings) })),
     { name: '人事評価', rows: evRows },
-    { name: '採用試験', rows: exRows },
+    ...(examTabShown() || DATA.exams.length ? [{ name: '採用試験', rows: exRows }] : []),
   ]);
 }
 
@@ -4736,14 +4738,14 @@ function renderRecruitSummary(nextFy, auto, manual) {
   const groups = recruitGroups(auto.concat(manual));
   const undecided = auto.concat(manual).filter((x) => x.decision === '').length;
   document.getElementById('recruit-summary').innerHTML = (undecided ? `<p class="warn-text">判断が「未定」の職が${undecided}件あります。</p>` : '') + tableHtml(
-    ['所属', '業務内容', '区分', '時間/週', '募集人数', '内訳', '採用試験'],
+    ['所属', '業務内容', '区分', '時間/週', '募集人数', '内訳', ...(examTabShown() ? ['採用試験'] : [])],
     groups.map((g, i) => {
       const examName = `${C.fyLabel(nextFy)} ${g.dept} ${g.title} 採用選考`;
       const exists = DATA.exams.find((e) => e.name === examName);
       return `<tr><td>${escapeHtml(g.dept)}</td><td>${escapeHtml(g.title)}</td><td>${C.KUBUN_LABEL[g.kubun] || ''}</td><td>${[...g.hours].map(escapeHtml).join('・')}</td>
         <td><strong>${g.count}人</strong></td>
         <td><small>${g.sources.map((s) => (s.kind === 'auto' ? `${escapeHtml(staffLabel(s.appt.staffId))}の後任` : `新規・増員${s.count}人`)).join('、')}</small></td>
-        <td>${exists ? `<button class="btn-small" data-goto-exam="${exists.id}">作成済み（開く）</button>` : `<button class="btn-small" data-make-exam="${i}">採用試験を作成</button>`}</td></tr>`;
+        ${!examTabShown() ? '' : `<td>${exists ? `<button class="btn-small" data-goto-exam="${exists.id}">作成済み（開く）</button>` : `<button class="btn-small" data-make-exam="${i}">採用試験を作成</button>`}</td>`}</tr>`;
     }),
     '公募する職はありません。',
   );
@@ -5889,9 +5891,24 @@ function renderJoukinCalc() {
  * 描き直し。見えているもの（画面上部と今のタブ）だけ描き直し、ほかのタブは開いたときに描き直す。
  * 入力の画面（モーダル）が開いている間は今のタブも待ち、閉じたときに描き直す（保存のたびに15画面を描き直さない）
  */
+/** 採用試験（点数管理）タブを表示するか（設定・バックアップの「メニューの表示」） */
+function examTabShown() { return !!(DATA && DATA.settings && DATA.settings.showExamTab); }
+function applyExamTabVisibility() {
+  const on = examTabShown();
+  const btn = document.querySelector('.tab-btn[data-tab="exam"]');
+  if (btn) btn.hidden = !on;
+  const label = document.getElementById('evalexam-label');
+  if (label) label.textContent = on ? '評価・採用' : '評価';
+  const card = document.getElementById('home-exams-card');
+  if (card) card.hidden = !on;
+  const box = document.getElementById('set-showExamTab');
+  if (box) box.checked = on;
+  if (!on && activeTab() === 'exam') window.activateTab('home');
+}
 function renderAll() {
   Object.keys(TAB_RENDERERS).forEach((t) => staleTabs.add(t));
   headerStale = false;
+  applyExamTabVisibility();
   renderFyChips();
   renderBackupBanner();
   renderGuide();
@@ -6016,6 +6033,11 @@ function init() {
   document.getElementById('restore-file').onchange = (e) => { if (e.target.files[0]) doRestore(e.target.files[0]); e.target.value = ''; };
   document.getElementById('btn-export-all').onclick = exportAll;
   document.getElementById('btn-settings-save').onclick = saveSettings;
+  document.getElementById('set-showExamTab').onchange = (e) => {
+    DATA.settings.showExamTab = e.target.checked;
+    if (!saveData()) { DATA.settings.showExamTab = !e.target.checked; e.target.checked = !e.target.checked; applyExamTabVisibility(); return; }
+    showToast(e.target.checked ? '「採用試験」タブを表示しました（評価のグループ）。' : '「採用試験」タブを表示しないようにしました（データは残っています）。');
+  };
   document.getElementById('btn-clear-all').onclick = () => {
     if (!confirm('この端末に保存されているデータをすべて消去します。バックアップは保存しましたか？')) return;
     if (!confirm('本当に消去しますか？元に戻せません。')) return;

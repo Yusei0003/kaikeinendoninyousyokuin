@@ -1741,3 +1741,11 @@ test('評価欄と総合評価欄が併存しても退職の記載を拾い、�
   assert.ok(read('','退職').retiredMark);
   assert.ok(!read('A','退職者の手続きを担当').retiredMark);
 });
+
+test('採用試験タブは既定で表示しない（旧データも同じ）。表示する設定は保存したまま読み込める', () => {
+  assert.strictEqual(C.emptyData().settings.showExamTab, false);
+  const old = C.emptyData(); delete old.settings.showExamTab;
+  assert.strictEqual(C.normalizeData(old).settings.showExamTab, false);
+  const on = C.emptyData(); on.settings.showExamTab = true;
+  assert.strictEqual(C.normalizeData(on).settings.showExamTab, true);
+});

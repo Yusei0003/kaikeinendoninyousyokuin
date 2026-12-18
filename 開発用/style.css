@@ -903,3 +903,6 @@ th.sort-asc, th.sort-desc { background: #e8f0fe; }
 .person-search input, #staff-search { width: 16em; max-width: 100%; }
 #appoint-search { width: 19em; max-width: 100%; }
 td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* メニューの表示（設定） */
+.check-line { display: flex; gap: 8px; align-items: center; font-weight: 600; }
