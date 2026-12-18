@@ -124,6 +124,7 @@ function refreshHeaderIfStale() {
   headerStale = false;
   renderFyChips();
   renderSwitchBanner();
+  renderTodoBanner();
 }
 /*
  * 手が空いているときに、ほかのタブを1つずつ裏で描き直しておく（タブを開いたときにすぐ出るように）。
@@ -478,6 +479,7 @@ function closeModal(force) {
   document.getElementById('modal-body').innerHTML = '';
   // 閉じたら、待っていた今のタブをすぐ描き直す（画面上部のお知らせは少し後）
   refreshStaleTab(activeTab());
+  if (headerStale) renderTodoBanner();
   if (staleTabs.size || headerStale) scheduleQuickRefresh();
   return true;
 }
@@ -892,6 +894,13 @@ function homeAction(act) {
     }
     case 'retire': return openRetirePicker();
     case 'roster-missing': return openRosterMissing();
+    case 'retire-procs': {
+      // 画面上部の知らせと同じ人を、退職・残留の「退職手続きが残っている」で開く（対象年度は今の選択のまま）
+      clearSearch('retire');
+      const sel = document.getElementById('retire-filter');
+      if (sel.value !== 'procs') { sel.value = 'procs'; openWith('retire', renderRetire); } else tab('retire');
+      return undefined;
+    }
     case 'retire-tab': {
       clearSearch('retire');
       const sel = document.getElementById('retire-filter');
@@ -942,7 +951,7 @@ function renderHomeEntry(procsCount) {
     box.innerHTML = [
       tile('newhire', '新規採用', '① 職員台帳 → ② 任用 → ③ 資格取得手続き', chip(c.resume, '任用の登録が済んでいない', 'resume', 'err') + chip(c.shutokuLeft, '資格取得の手続き残り', 'shutoku'), true),
       tile('appoint', '任用の変更', '職員番号・氏名で探して 編集・任期更新・明示書', chip(c.issues, `${fyl} 要確認の任用`, 'issues', 'warn', '件')),
-      tile('retire', '退職', '退職日・退職事由の登録と退職手続き', chip(c.rosterMissing, '名簿にいない在職中の職員', 'roster-missing', 'err') + chip(c.expiring, `${c.expiryDays}日以内に任期満了（翌年度未登録）`, 'retire-tab')),
+      tile('retire', '退職', '退職日・退職事由の登録と退職手続き', chip(c.retireLeft, '退職手続きが残っている', 'retire-procs') + chip(c.rosterMissing, '名簿にいない在職中の職員', 'roster-missing', 'err') + chip(c.expiring, `${c.expiryDays}日以内に任期満了（翌年度未登録）`, 'retire-tab')),
       tile('yearly', '年度更新', '年目・任用意向 → 公募職種 → 再度の任用 → 年度替わり事務', chip(c.wishMissing, `${fyl} 本人の希望 未回答`, 'wish')),
       tile('eval', '人事評価', '評語の入力・人事評価の一覧の取込', chip(c.evalMissing, `${fyl} 評価未入力`, 'eval-missing')),
       tile('roster', '職員名簿の取込', '人事システムの職員名簿で台帳を最新に（名簿にいない人は退職の確認へ）'),
@@ -953,6 +962,7 @@ function renderHomeEntry(procsCount) {
       [c.resume, '職員台帳に登録済みで任用の登録が済んでいない職員', '人', 'resume', 'err'],
       [c.rosterMissing, '職員名簿にいない在職中の職員（退職の確認）', '人', 'roster-missing', 'err'],
       [c.shutokuLeft, '新規採用者の資格取得手続きが残っている', '人', 'shutoku', 'warn'],
+      [c.retireLeft, '退職者の退職手続きが残っている', '人', 'retire-procs', 'warn'],
       [c.issues, `${fyl}の任用で要確認のもの`, '件', 'issues', 'warn'],
       [procs, '90日以内の手続き・確認', '件', 'procs', 'warn'],
       [c.expiring, `${c.expiryDays}日以内に任期満了で、翌年度の任用が未登録`, '人', 'retire-tab', 'warn'],
@@ -1074,6 +1084,105 @@ function renderSwitchBanner() {
     saveDataQuick(() => { renderSwitchBanner(); refreshStaleTab(activeTab()); });
     showToast('手続き済みにしました。');
   }));
+}
+/* ------------------------------------------------------------
+ * やり残しの知らせ（画面上部）：退職者の退職手続き・新規採用者の資格取得手続き
+ * ------------------------------------------------------------ */
+const TODO_LIMIT = 5;
+const todoMore = { retire: false, hire: false };
+function todoBannerLists() {
+  const t = todayISO();
+  const fy = C.fiscalYearOf(t);
+  // 新規採用者は「ホーム・手続き」の一覧（採用日が90日前〜翌年度末）のうち、採用日が1か月以内に来る人・過ぎた人。先の人は件数だけ
+  const all = C.newHireShutokuList(DATA, C.addDaysISO(t, -90), C.fiscalYearEnd(fy + 1), DATA.settings).filter((x) => !x.done);
+  const soon = C.addDaysISO(t, 31);
+  return { t, retire: C.retireTodoList(DATA, t), hire: all.filter((x) => x.appt.start <= soon), later: all.length - all.filter((x) => x.appt.start <= soon).length };
+}
+function renderTodoBanner() {
+  const el = document.getElementById('todo-banner');
+  if (!el) return;
+  const { t, retire, hire, later } = C.withStaffIndex(DATA, todoBannerLists);
+  if (!retire.length && !hire.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.classList.remove('hidden');
+  const folded = !!loadUi().todoFold;
+  const cut = (k, list) => (todoMore[k] ? list : list.slice(0, TODO_LIMIT));
+  const more = (k, list) => (list.length > TODO_LIMIT
+    ? `<button type="button" class="btn-small todo-more" data-todo-more="${k}">${todoMore[k] ? '先頭の5人だけ表示' : `ほか${list.length - TODO_LIMIT}人も表示`}</button>` : '');
+  const who = (a) => `<span class="switch-name">${escapeHtml(staffById(a.staffId)?.number || '')} ${nameLink(a.staffId)}<small>${escapeHtml(a.dept || '')}${a.title ? `・${escapeHtml(a.title)}` : ''}</small></span>`;
+  const when = (passed, days, passedText, leftText) => (passed ? `<span class="badge st-err">${passedText}</span>`
+    : days != null ? `<small>${leftText}まであと<strong>${days}日</strong></small>` : '');
+  const head = (icon, text, n) => `<div class="todo-head">${icon} ${text}<span class="todo-count">${n}人</span></div>`;
+  const parts = [];
+  if (retire.length) {
+    parts.push(`<section class="todo-sec">${head('📋', '退職者の手続きが残っています', retire.length)}
+      ${folded ? '' : `<p class="switch-lead">済んだ手続きにチェックを付けてください（その場で保存）。すべて済むとここから消えます。離職票は本人が希望した場合だけ送付します。</p>
+      <ul class="switch-list todo-list">${cut('retire', retire).map((x) => `<li class="${x.passed ? 'over' : ''}">
+        ${who(x.appt)}
+        <span class="todo-when"><strong>${escapeHtml(C.RETIRE_LABEL[x.appt.retireType] || '')}</strong> ${x.date ? `${C.toWarekiShort(x.date)}退職` : '退職日 未入力'}<br>${when(x.passed, x.daysLeft, '退職日を過ぎています', '退職日')}</span>
+        <span class="todo-checks">${x.items.map((it) => `<label class="todo-check${it.done ? ' done' : ''}"><input type="checkbox" data-todo-retire="${escapeHtml(x.appt.id)}" data-key="${it.key}"${it.done ? ' checked' : ''}> ${escapeHtml(it.label)}</label>`).join('')}
+          ${x.wishPending ? `<button type="button" class="btn-small todo-wish" data-todo-retire-open="${escapeHtml(x.appt.id)}" data-focus="rishokuWish">離職票の希望を確認 →</button>` : ''}</span>
+        <button type="button" class="btn-small" data-todo-retire-open="${escapeHtml(x.appt.id)}">退職の編集</button></li>`).join('')}</ul>${more('retire', retire)}`}</section>`);
+  }
+  if (hire.length) {
+    parts.push(`<section class="todo-sec">${head('📋', '新規採用者の資格取得手続きが残っています', hire.length)}
+      ${folded ? '' : `<p class="switch-lead">採用の日から加入する保険の手続きです。済んだものにチェックを付けてください（その場で保存）。「要確認」は条件を確かめてから（「説明・確認」で判定の理由を表示）。${later ? `採用日が1か月より先の${later}人は、その時期になるとここに出ます（「ホーム・手続き」の一覧には出ています）。` : ''}</p>
+      <ul class="switch-list todo-list">${cut('hire', hire).map((x) => {
+        const passed = x.appt.start <= t;
+        const days = Math.round((C.parseISO(x.appt.start) - C.parseISO(t)) / 86400000);
+        return `<li class="${passed ? 'over' : ''}">
+        ${who(x.appt)}
+        <span class="todo-when"><strong>採用</strong> ${C.toWarekiShort(x.appt.start)}<br>${when(passed, days, '採用日を過ぎています', '採用日')}</span>
+        <span class="todo-checks">${x.items.filter((it) => !it.na).map((it) => `<label class="todo-check${it.doneAt ? ' done' : ''}"><input type="checkbox" data-todo-hire="${escapeHtml(x.appt.id)}" data-item="${escapeHtml(it.name)}"${it.doneAt ? ' checked' : ''}> ${escapeHtml(it.name === '共済(短期)' ? '共済組合（短期）' : it.name)}${it.need === 'check' ? ' <small class="todo-need">要確認</small>' : ''}</label>`).join('')}</span>
+        <button type="button" class="btn-small" data-todo-hire-open="${escapeHtml(x.appt.id)}">説明・確認</button></li>`;
+      }).join('')}</ul>${more('hire', hire)}`}</section>`);
+  }
+  el.innerHTML = `<button type="button" class="btn-small todo-fold" data-todo-fold>${folded ? '一覧を開く' : 'たたむ'}</button>${parts.join('')}`;
+}
+/** 知らせの中のチェック：その場で保存。保存できなければ元に戻して知らせる */
+function todoCommit(undo, a, kind, allDone) {
+  const ok = saveDataQuick(() => { renderTodoBanner(); refreshStaleTab(activeTab()); }, { quiet: true });
+  if (!ok) {
+    undo();
+    renderTodoBanner();
+    alert(`保存できませんでした：${saveFailText()}\n\nチェックは元に戻しました。原因を解消してから、もう一度チェックしてください。`);
+    return;
+  }
+  if (allDone) showToast(`${staffName(a.staffId)}の${kind === 'retire' ? '退職手続き' : '資格取得手続き'}はすべて済みました（${kind === 'retire' ? '「退職・残留」' : '「ホーム・手続き」'}で確認・修正できます）。`);
+}
+function initTodoBanner() {
+  const el = document.getElementById('todo-banner');
+  el.addEventListener('change', (e) => {
+    const c = e.target.closest('input[type="checkbox"]');
+    if (!c) return;
+    if (c.dataset.todoRetire) {
+      const a = DATA.appointments.find((x) => x.id === c.dataset.todoRetire);
+      if (!a) return;
+      const had = Object.prototype.hasOwnProperty.call(a, 'retireProcs');
+      const prev = a.retireProcs;
+      a.retireProcs = { ...(prev || {}), [c.dataset.key]: c.checked };
+      todoCommit(() => { if (had) a.retireProcs = prev; else delete a.retireProcs; }, a, 'retire', !C.retirementTodo(a));
+    } else if (c.dataset.todoHire) {
+      const a = DATA.appointments.find((x) => x.id === c.dataset.todoHire);
+      if (!a) return;
+      const had = Object.prototype.hasOwnProperty.call(a, 'shutoku');
+      const prev = a.shutoku ? { ...a.shutoku } : a.shutoku;
+      const ye = JSON.stringify(DATA.yearEnd || {});
+      C.setShutoku(DATA, a, c.dataset.item, c.checked, todayISO());
+      todoCommit(() => { if (had) a.shutoku = prev; else delete a.shutoku; DATA.yearEnd = JSON.parse(ye); }, a, 'hire', C.shutokuStatus(DATA, a, DATA.settings).done);
+    }
+  });
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.todoMore) { todoMore[b.dataset.todoMore] = !todoMore[b.dataset.todoMore]; renderTodoBanner(); return; }
+    if (b.hasAttribute('data-todo-fold')) { saveUi({ todoFold: !loadUi().todoFold }); renderTodoBanner(); return; }
+    if (b.dataset.todoRetireOpen) {
+      const a = DATA.appointments.find((x) => x.id === b.dataset.todoRetireOpen);
+      if (a) openRetireForm(a, { focus: b.dataset.focus || (C.retirementTodo(a) || {}).focus });
+      return;
+    }
+    if (b.dataset.todoHireOpen) openShutokuCheck(b.dataset.todoHireOpen);
+  });
 }
 /* ------------------------------------------------------------
  * バックアップ警告
@@ -5136,15 +5245,17 @@ function renderRetireBody() {
   const pastBy = new Map();
   for (const a of past) { if (!pastBy.has(a.staffId)) pastBy.set(a.staffId, []); pastBy.get(a.staffId).push(a); }
   const byRishoku = (a) => {
+    if (filter === 'procs') return !!C.retirementTodo(a);
     if (filter === 'send') return a.rishokuWish === 'yes' && !a.retireProcs?.rishoku;
     return C.retirementProgress(a).pending;
   };
   const rows = [];
   for (const x of all) {
     const { a, st } = x;
-    if (filter === 'send' || filter === 'pending' ? a.retireType && byRishoku(a) : filter !== 'past' && (!filter || st.code === filter)) rows.push(x);
+    const byProc = filter === 'send' || filter === 'pending' || filter === 'procs';
+    if (byProc ? a.retireType && byRishoku(a) : filter !== 'past' && (!filter || st.code === filter)) rows.push(x);
     for (const p of pastBy.get(a.staffId) || []) {
-      if (!filter || filter === 'past' || ((filter === 'send' || filter === 'pending') && byRishoku(p))) rows.push({ a: p, past: true });
+      if (!filter || filter === 'past' || (byProc && byRishoku(p))) rows.push({ a: p, past: true });
     }
   }
   document.getElementById('retire-table').innerHTML = tableHtml(
@@ -5913,6 +6024,7 @@ function renderAll() {
   renderBackupBanner();
   renderGuide();
   renderSwitchBanner();
+  renderTodoBanner();
   if (document.getElementById('modal').classList.contains('hidden')) refreshStaleTab(activeTab());
   scheduleWarm();
 }
@@ -5926,6 +6038,7 @@ function init() {
   document.getElementById('intent-search').oninput = renderIntent;
   initTabs();
   initGuide();
+  initTodoBanner();
   initFiscalYearPicker();
   document.getElementById('global-fy').addEventListener('change', (e) => { saveUi({ fy: e.target.value }); renderFyChips(); renderAll(); });
   document.getElementById('modal-close').onclick = closeModal;

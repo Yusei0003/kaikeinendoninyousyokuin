@@ -906,3 +906,19 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* メニューの表示（設定） */
 .check-line { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+
+/* やり残しの知らせ（退職手続き・資格取得手続き）：切替の知らせと同じく画面上部に目立たせる */
+.todo-banner { position: relative; margin-top: 10px; border: 2px solid #ea580c; background: #fff7ed; border-radius: 10px; padding: 12px 16px; }
+.todo-sec + .todo-sec { margin-top: 12px; padding-top: 10px; border-top: 1px dashed #fdba74; }
+.todo-head { font-size: 17px; font-weight: 800; color: #c2410c; display: flex; align-items: center; gap: 8px; padding-right: 90px; }
+.todo-count { background: #ea580c; color: #fff; border-radius: 999px; padding: 1px 10px; font-size: 14px; }
+.todo-fold { position: absolute; top: 10px; right: 12px; }
+.todo-list li { grid-template-columns: minmax(150px, 1fr) minmax(150px, 0.9fr) minmax(280px, 2.2fr) auto; border-color: #fed7aa; }
+.todo-list li.over { border-color: #dc2626; box-shadow: inset 4px 0 0 #dc2626; }
+.todo-checks { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.todo-check { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid #fdba74; border-radius: 999px; background: #fff; cursor: pointer; font-weight: 600; }
+.todo-check input { width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.todo-check.done { border-color: #86efac; background: #f0fdf4; color: #15803d; font-weight: 400; }
+.todo-need { color: #b45309; font-weight: 700; }
+.todo-more { margin-top: 8px; }
+@media (max-width: 900px) { .todo-list li { grid-template-columns: 1fr; gap: 4px; } .todo-head { padding-right: 0; } .todo-fold { position: static; float: right; } }

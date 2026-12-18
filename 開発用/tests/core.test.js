@@ -1749,3 +1749,26 @@ test('採用試験タブは既定で表示しない（旧データも同じ）�
   const on = C.emptyData(); on.settings.showExamTab = true;
   assert.strictEqual(C.normalizeData(on).settings.showExamTab, true);
 });
+
+test('退職手続きのやり残し：手続き・離職票の希望が残る退職者だけを退職日順に出し、1年より前の退職と取消は出さない', () => {
+  const d = baseData();
+  d.staff.push({ id: 's2', name: '架空 二郎' }, { id: 's3', name: '架空 三子' }, { id: 's4', name: '架空 四郎' }, { id: 's5', name: '架空 五子' });
+  const all = { jinji: true, rireki: true, soshitsu: true };
+  d.appointments.push(
+    appt({ id: 'a1', retireType: 'resign', retireDate: '2027-01-31', end: '2027-01-31', rishokuWish: 'no', retireProcs: { jinji: true } }),
+    appt({ id: 'a2', staffId: 's2', retireType: 'expiry', retireDate: '2026-12-10', end: '2026-12-10', rishokuWish: 'yes', retireProcs: { ...all } }),
+    appt({ id: 'a3', staffId: 's3', retireType: 'resign', retireDate: '2026-11-30', end: '2026-11-30', rishokuWish: 'no', retireProcs: { ...all } }),
+    appt({ id: 'a4', staffId: 's4', retireType: 'resign', retireDate: '2025-06-30', start: '2025-04-01', end: '2025-06-30', retireProcs: {} }),
+    appt({ id: 'a5', staffId: 's5', retireType: 'resign', retireDate: '2026-10-31', end: '2026-10-31', status: 'canceled' }),
+  );
+  const list = C.retireTodoList(d, '2026-12-18');
+  assert.deepStrictEqual(list.map((x) => x.appt.id), ['a2', 'a1']); // a3は全部済み、a4は1年より前、a5は取消
+  const [a2, a1] = list;
+  assert.deepStrictEqual(a2.items.map((x) => [x.key, x.done]), [['jinji', true], ['rireki', true], ['soshitsu', true], ['rishoku', false]]);
+  assert.strictEqual(a2.passed, true);
+  assert.deepStrictEqual([a1.left, a1.daysLeft, a1.passed, a1.items.length], [2, 44, false, 3]);
+  // 希望が未確認なら、基本3件が済んでも残る
+  d.appointments.find((a) => a.id === 'a3').rishokuWish = '';
+  assert.ok(C.retireTodoList(d, '2026-12-18').some((x) => x.appt.id === 'a3' && x.wishPending && x.left === 1));
+  assert.strictEqual(C.homeWorkCounts(d, 2026, '2026-12-18', d.settings, 0).retireLeft, 3);
+});

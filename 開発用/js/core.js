@@ -63,6 +63,24 @@
     return items.length ? { focus: items[0].focus, text: items.map((x) => x.text).join('／') } : null;
   }
   /**
+   * 画面上部の知らせ：退職手続きが残っている退職者（退職日が1年前以降、または未入力。取消の任用は除く）。
+   * 退職日が近い・過ぎている順。items：この人に要る手続き（離職票は本人が希望したときだけ）と済みかどうか
+   */
+  function retireTodoList(data, today) {
+    const from = addDaysISO(today, -365);
+    return (data.appointments || [])
+      .filter((a) => a.status !== 'canceled' && a.retireType && (!parseISO(a.retireDate) || a.retireDate >= from) && retirementTodo(a))
+      .map((a) => {
+        const checks = a.retireProcs || {};
+        const p = retirementProgress(a);
+        const items = RETIRE_PROCS.filter((x) => x.key !== 'rishoku' || a.rishokuWish === 'yes').map((x) => ({ key: x.key, label: x.label, done: !!checks[x.key] }));
+        const date = parseISO(a.retireDate) ? a.retireDate : '';
+        return { appt: a, items, wishPending: p.pending, left: items.filter((x) => !x.done).length + (p.pending ? 1 : 0),
+          date, passed: !!date && date < today, daysLeft: date ? Math.round((parseISO(date) - parseISO(today)) / 86400000) : null };
+      })
+      .sort((x, y) => (x.date || '9999') < (y.date || '9999') ? -1 : (x.date || '9999') > (y.date || '9999') ? 1 : 0);
+  }
+  /**
    * 退職手続きのチェックの保存値：保存済み（旧版の項目を含む）に、表示中の欄、この画面で明示的に変えた欄（隠した欄も）の順に重ねる。
    * 希望だけ変えたときは保存済みの実績を残し、送付済みを外してから希望しないにしたときは外したままにする。
    */
@@ -3093,6 +3111,7 @@
       resume: Number(resumeCount) || 0,
       rosterMissing: rosterMissingList(data, today).length,
       shutokuLeft: shutoku.filter((x) => !x.done).length,
+      retireLeft: retireTodoList(data, today).length,
       issues: fyAppts.filter((a) => validateAppointment(a, data, set).length).length,
       wishMissing: intent.filter((a) => { const ev = evaluationFor(data, a.staffId, fy); return !ev || !ev.wish; }).length,
       evalMissing: missingEvaluations(data, fy).length,
@@ -3786,7 +3805,7 @@
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
     evaluationFor, hasGrades, suggestOverall, missingEvaluations, buildNextYearPlan, reappointCheckKey, reappointSelection,
-    reappointEligibility, RETIRE_LABEL, RETIRE_PROCS, retirementProgress, retirementProgressText, retirementTodo, mergeRetireProcs, searchKey, matchesStaff, CONTINUATION_LABEL, latestAppointmentsOfFy, retireAppointmentsOfFy,continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
+    reappointEligibility, RETIRE_LABEL, RETIRE_PROCS, retirementProgress, retirementProgressText, retirementTodo, retireTodoList, mergeRetireProcs, searchKey, matchesStaff, CONTINUATION_LABEL, latestAppointmentsOfFy, retireAppointmentsOfFy,continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
     applicantTotal, rankApplicants,
     KAMOKU_FIELDS, normBudget, deptShort, kamokuKey, parseKamoku, kamokuOfFy, importKamoku, copyKamoku, kamokuOfAppointment, appointmentsOfKamoku, kamokuApplies,
     YEAR_END_NOTICES, YEAR_END_SRC, insuranceNa, isClosedDay, toBusinessDay, yearEndNoticeDates, yearEndStepDate, ensureYearEnd, yearEndTargets, yearEndView, yearEndState,
