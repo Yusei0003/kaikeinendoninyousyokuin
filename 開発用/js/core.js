@@ -26,6 +26,50 @@
   const RESULT_LABEL = { pending: '未判定', pass: '合格', fail: '不合格', decline: '辞退' };
   const RECOMMEND_LABEL = { yes: '再度の任用可', hold: '要検討', no: '再度の任用不可', '': '未入力' };
   const WISH_LABEL = { yes: '希望する', no: '希望しない', '': '未確認' };
+  // 旧版の「作成・送付」済みから本人の希望は推定しない。
+  const RETIRE_PROCS = [
+    { key: 'jinji', label: '人事sys' },
+    { key: 'rireki', label: '履歴シス' },
+    { key: 'soshitsu', label: '雇用・社保' },
+    { key: 'rishoku', label: '離職票の送付' },
+  ];
+  function retirementProgress(a) {
+    const checks = a.retireProcs || {};
+    const requested = a.rishokuWish === 'yes';
+    const pending = !requested && a.rishokuWish !== 'no';
+    const tasks = RETIRE_PROCS.filter((p) => p.key !== 'rishoku' || requested);
+    const done = tasks.filter((p) => checks[p.key]).length;
+    const status = pending ? '希望未確認' : requested ? (checks.rishoku ? '送付済み' : '希望あり・未送付') : '希望なし';
+    return { done, total: tasks.length, status, pending, complete: !pending && done === tasks.length };
+  }
+  /** 退職手続きの件数の表示（画面・Excel）。希望未確認は基本3項目が済んでも完了に見せない */
+  function retirementProgressText(a) {
+    const p = retirementProgress(a);
+    if (!p.pending) return `${p.done}/${p.total}`;
+    return p.done === p.total ? '基本3件済・希望確認待ち' : `基本${p.done}/${p.total}済・希望確認待ち`;
+  }
+  /**
+   * 退職登録済みの任用で直すところ（なければ null）。
+   * focus：退職の編集画面で移る欄（'rishokuWish'＝離職票の送付希望／手続きのキー）、text：短い案内
+   */
+  function retirementTodo(a) {
+    if (!a || !a.retireType) return null;
+    const checks = a.retireProcs || {};
+    const items = [];
+    if (retirementProgress(a).pending) items.push({ focus: 'rishokuWish', text: '離職票の希望を確認' });
+    else if (a.rishokuWish === 'yes' && !checks.rishoku) items.push({ focus: 'rishoku', text: '離職票を送付（希望あり）' });
+    const left = RETIRE_PROCS.filter((p) => p.key !== 'rishoku' && !checks[p.key]);
+    if (left.length) items.push({ focus: left[0].key, text: `未済：${left.map((p) => p.label).join('・')}` });
+    return items.length ? { focus: items[0].focus, text: items.map((x) => x.text).join('／') } : null;
+  }
+  /**
+   * 退職手続きのチェックの保存値：保存済み（旧版の項目を含む）に、表示中の欄、この画面で明示的に変えた欄（隠した欄も）の順に重ねる。
+   * 希望だけ変えたときは保存済みの実績を残し、送付済みを外してから希望しないにしたときは外したままにする。
+   */
+  function mergeRetireProcs(saved, shown, touched) {
+    return { ...(saved || {}), ...(shown || {}), ...(touched || {}) };
+  }
+
   const RETIRE_LABEL = { expiry: '任期満了', resign: '自己都合退職', other: 'その他の退職' };
 
   const DEFAULT_SETTINGS = {
@@ -1474,6 +1518,9 @@
       if (!base.retireType && parseISO(base.end) && base.end < fiscalYearEnd(fy)) { recommend = false; reasons.push(`任期が${toWarekiShort(base.end)}で終了（年度途中で退職）`); }
       if (parseISO(rst.retireDate) && rst.retireDate <= fiscalYearEnd(fy)) { recommend = false; reasons.push(`人事システムの退職日 ${toWarekiShort(rst.retireDate)}`); }
       // 再度の任用は、人事評価の結果に基づく可否と本人の希望による（市マニュアル第Ⅷ章2・申送事項）
+      if (ev && ev.retiredMark) { recommend = false; reasons.push('人事評価の一覧で「退職」'); }
+      const reviewReason = ev && ev.wish === 'yes' && (ev.retiredMark || ev.retireIntent)
+        ? `${ev.retiredMark ? '人事評価の一覧は「退職」' : '退職の意向あり'}、本人の希望は「希望する」` : '';
       if (ev && ev.retireIntent) { recommend = false; reasons.push('退職の意向あり'); }
       if (!ev || !ev.wish) { recommend = false; reasons.push('本人の希望が未確認'); }
       else if (ev.wish === 'no') { recommend = false; reasons.push('本人が再度の任用を希望していない'); }
@@ -1486,9 +1533,24 @@
       const limit = settings.reappointLimit;
       const overLimit = limit != null && limit !== '' && n > Number(limit);
       if (overLimit) { recommend = false; reasons.push(`${fyLabel(nextFy)}は${draft.yearInService}年目となり、公募によらない再度の任用（毎年4月の更新）の上限（連続${limit}回・${Number(limit) + 1}会計年度）を超える → ${toWarekiShort(fiscalYearStart(nextFy))}に公募が必要`); }
-      plans.push({ staffId, base, draft, evaluation: ev, recommend, reasons, already, reappointCount: n, overLimit });
+      plans.push({ staffId, base, draft, evaluation: ev, recommend, reasons, reviewReason, already, reappointCount: n, overLimit });
     }
     return plans;
+  }
+  /** 再度の任用の選択を外した記録のキー（draft.id は描き直すたびに変わるため、翌年度と職員IDで覚える） */
+  function reappointCheckKey(nextFy, staffId) { return `${Number(nextFy)}:${staffId}`; }
+  /**
+   * 再度の任用の一括登録で登録する人。対象（可・未登録）のうち、外した人（unchecked）を除き、
+   * 表示中（shownStaffIds）の人を picked、絞り込みで隠れて選択中の人を hidden（登録しない）に分ける
+   */
+  function reappointSelection(plans, nextFy, unchecked, shownStaffIds) {
+    const picked = [];
+    const hidden = [];
+    for (const p of plans) {
+      if (!p.recommend || p.already || (unchecked && unchecked.has(reappointCheckKey(nextFy, p.staffId)))) continue;
+      (shownStaffIds.has(p.staffId) ? picked : hidden).push(p);
+    }
+    return { picked, hidden };
   }
 
   /* ------------------------------------------------------------
@@ -1503,6 +1565,17 @@
       if (!cur || a.end > cur.end) map.set(a.staffId, a);
     }
     return [...map.values()];
+  }
+  /**
+   * 退職・残留の一覧の任用：latest＝職員ごとの最後の任用（見込みの集計はこれだけ）、
+   * past＝同じ年度の取消でない退職登録済みの過去の任用（年度途中で退職して同じ年度に再採用など）
+   */
+  function retireAppointmentsOfFy(data, fy) {
+    const latest = latestAppointmentsOfFy(data, fy);
+    const ids = new Set(latest.map((a) => a.id));
+    const past = data.appointments.filter((a) => a.retireType && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy) && !ids.has(a.id))
+      .sort((x, y) => String(x.start).localeCompare(String(y.start)));
+    return { latest, past };
   }
   const CONTINUATION_LABEL = {
     stay: '残る（翌年度の任用登録済み）',
@@ -2344,7 +2417,8 @@
       const retire = parseRetireIntent(get(row, 'retire'));
       const gradeRaw = cellText(overallIsGrade ? get(row, 'overall') : get(row, 'grade')).normalize('NFKC').toUpperCase();
       const grade = isGrade(gradeRaw) ? gradeRaw : '';
-      const retiredMark = /退職/.test(gradeRaw) || /退職/.test(cellText(get(row, 'total')));
+      const retiredMark = /退職/.test(cellText(get(row, 'grade'))) || /退職/.test(cellText(get(row, 'total')))
+        || cellText(get(row, 'overall')) === '退職';
       if (gradeRaw && !grade && !retiredMark) notes.push(`評価「${gradeRaw}」を読み取れません`);
       const totalNum = Number(String(get(row, 'total') == null ? '' : get(row, 'total')).normalize('NFKC'));
       const evaluator = [
@@ -3083,9 +3157,17 @@
    * 任用が未登録の職員（新規採用の続き）は、年度で絞っていても表示する。
    * 戻り値：{ shown: [staff], hidden: [staff], hiddenRetired, hiddenOtherFy }
    */
+  /** 検索文字の正規化：全角半角・カタカナ/ひらがな・空白の違いを無視 */
+  function searchKey(s) {
+    return String(s == null ? '' : s).normalize('NFKC').replace(/[\s　]/g, '').toLowerCase()
+      .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  }
+  function matchesStaff(s, key) {
+    return !key || [s.number, s.name, s.kana].some((v) => searchKey(v).includes(key));
+  }
   function staffSearch(data, fy, q, fyOnly, resumeIds) {
-    const key = String(q || '').replace(/[\s　]/g, '');
-    const match = (s) => !key || [s.number, s.name, s.kana].some((x) => String(x || '').replace(/[\s　]/g, '').includes(key));
+    const key = searchKey(q);
+    const match = (s) => matchesStaff(s, key);
     const inFy = new Set((data.appointments || []).filter((a) => a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(fy)).map((a) => a.staffId));
     const resume = new Set(resumeIds || []);
     const shown = [];
@@ -3701,8 +3783,8 @@
     parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, hasAppointmentOn,
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
-    evaluationFor, hasGrades, suggestOverall, missingEvaluations, buildNextYearPlan,
-    reappointEligibility, RETIRE_LABEL, CONTINUATION_LABEL, latestAppointmentsOfFy, continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
+    evaluationFor, hasGrades, suggestOverall, missingEvaluations, buildNextYearPlan, reappointCheckKey, reappointSelection,
+    reappointEligibility, RETIRE_LABEL, RETIRE_PROCS, retirementProgress, retirementProgressText, retirementTodo, mergeRetireProcs, searchKey, matchesStaff, CONTINUATION_LABEL, latestAppointmentsOfFy, retireAppointmentsOfFy,continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
     applicantTotal, rankApplicants,
     KAMOKU_FIELDS, normBudget, deptShort, kamokuKey, parseKamoku, kamokuOfFy, importKamoku, copyKamoku, kamokuOfAppointment, appointmentsOfKamoku, kamokuApplies,
     YEAR_END_NOTICES, YEAR_END_SRC, insuranceNa, isClosedDay, toBusinessDay, yearEndNoticeDates, yearEndStepDate, ensureYearEnd, yearEndTargets, yearEndView, yearEndState,
