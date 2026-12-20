@@ -9,6 +9,7 @@ const jobs = [
   ['--test', ...fs.readdirSync(tests).filter(f=>f.endsWith('.test.js')).sort().map(f=>path.join(tests,f))],
   ['check-retirement.cjs'],
   ['check-review.cjs'],
+  ['check-replies.cjs'],
   ['check-response.cjs'],
 ];
 for (const args of jobs) {

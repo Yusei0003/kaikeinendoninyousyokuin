@@ -1279,7 +1279,12 @@ function openStaffForm(staff, afterSave, preset, opts = {}) {
       saved = { id: C.uid('st'), ...v, category: '会計年度任用職員', createdAt: new Date().toISOString() };
       DATA.staff.push(saved);
     } else {
+      const staffList = DATA.staff.map(st => st === staff ? { ...staff, ...v } : st);
+      if (writeStore({ ...DATA, staff: staffList }) !== 'ok') {
+        return `<p class="hire-save-fail" role="alert">職員情報を保存できませんでした。${escapeHtml(saveFailText())}入力内容はこの画面に残っています。${staleTab ? '' : '空き容量を確認してからもう一度保存してください。'}</p>`;
+      }
       Object.assign(staff, v);
+      dataSaved = true;
       saved = staff;
     }
     if (isNew) {
@@ -1290,7 +1295,7 @@ function openStaffForm(staff, afterSave, preset, opts = {}) {
         renderAll();
         return `<p class="hire-save-fail" role="alert"><strong>登録できませんでした。</strong> ${escapeHtml(saveFailText())}職員台帳には登録していません。入力はこのままです。${staleTab ? '' : 'この画面を閉じずに保存先の空き容量を確認し、もう一度登録してください。'}</p>`;
       }
-    } else saveData();
+    } else renderAll();
     showToast(isNew ? '職員を追加しました。' : '職員情報を更新しました。');
     if (afterSave) afterSave(saved);
     return undefined;
@@ -1711,10 +1716,15 @@ function openAppointForm(appt, preset = {}, opts = {}) {
       return undefined;
     }
     document.querySelector('.hire-resume-hint')?.remove();
+    const appointments = isNew ? [...DATA.appointments, rec] : DATA.appointments.map(a => a === appt ? rec : a);
+    if (writeStore({ ...DATA, appointments }) !== 'ok') {
+      return `<p class="hire-save-fail" role="alert">任用を保存できませんでした。${escapeHtml(saveFailText())}入力内容は残っています。</p>`;
+    }
     if (isNew) DATA.appointments.push(rec);
     else Object.assign(appt, rec);
+    dataSaved = true;
     if (onSaved) onSaved(rec);
-    saveData();
+    renderAll();
     showToast(`${isNew ? '任用を登録しました' : '任用を更新しました'}（${staffName(rec.staffId)}）`);
     return undefined;
   };
@@ -1749,6 +1759,10 @@ function openAppointForm(appt, preset = {}, opts = {}) {
   });
 
   const el = (k) => document.getElementById(`f-${k}`);
+  if (appt?.retireType) {
+    el('end').readOnly = true;
+    el('end').insertAdjacentHTML('afterend', '<small class="warn-text">退職登録済みです。日付は任用一覧の「退職の確認」で訂正してください。</small>');
+  }
   const AUTO = C.AUTO_FIELDS;
   const mode = {};
   const touched = new Set();
@@ -2104,6 +2118,7 @@ function openAppointForm(appt, preset = {}, opts = {}) {
   return { staffField };
 }
 function openRenewForm(appt) {
+  if (appt.retireType) return openRetireForm(appt);
   openForm(`任期の更新：${staffLabel(appt.staffId)}`, [
     { key: 'newEnd', label: '更新後の任期の終了日', type: 'date', required: true, hint: `現在：${appt.end}／${C.fyLabel(C.fiscalYearOf(appt.start))}の末日まで` },
     { key: 'date', label: '更新日', type: 'date', required: true },
@@ -2114,9 +2129,14 @@ function openRenewForm(appt) {
     const next = { ...appt, end: v.newEnd };
     const other = C.validateAppointment(next, DATA, DATA.settings).filter((i) => i.level === 'error');
     if (other.length) return issuesHtml(other);
-    appt.renewals = (appt.renewals || []).concat([{ date: v.date, oldEnd: appt.end, newEnd: v.newEnd, reason: v.reason }]);
-    appt.end = v.newEnd;
-    saveData();
+    next.renewals = (appt.renewals || []).concat([{ date: v.date, oldEnd: appt.end, newEnd: v.newEnd, reason: v.reason }]);
+    const appointments = DATA.appointments.map(a => a === appt ? next : a);
+    if (writeStore({ ...DATA, appointments }) !== 'ok') {
+      return `<p class="error-text" role="alert">任期を更新できませんでした。${escapeHtml(saveFailText())}入力内容は残っています。</p>`;
+    }
+    Object.assign(appt, next);
+    dataSaved = true;
+    renderAll();
     showToast('任期を更新しました。');
     return undefined;
   }, { before: '<p class="hint">任期の更新は、同一会計年度内で任期を延長する場合に使います（【国】地方公務員法第22条の2）。翌年度の任用は「再度の任用」として新たに登録してください。</p>' });
@@ -2246,9 +2266,9 @@ function renderAppointmentsBody() {
       <td>${C.STATUS_LABEL[status]}</td>
       <td class="issues-cell">${issueBadges(issues)}${issues.length ? `<details class="issue-details"><summary>内容を見る</summary>${issuesHtml(issues)}</details>` : ''}</td>
       <td class="actions">
-        ${status !== 'canceled' ? `<button class="btn-small" data-renew="${a.id}">任期更新</button><button class="btn-small" data-print="${a.id}">明示書</button>` : ''}
+        ${status !== 'canceled' ? `${a.retireType ? `<button class="btn-small" data-retire-row="${a.id}" title="退職登録済みのため任期更新はできません">退職の確認</button>` : `<button class="btn-small" data-renew="${a.id}">任期更新</button>`}<button class="btn-small" data-print="${a.id}">明示書</button>` : ''}
         <details class="row-more"><summary>その他の操作</summary>
-        ${status !== 'canceled' ? `<button class="btn-small" data-retire-row="${a.id}">${a.retireType ? '退職の編集' : '退職'}</button>` : ''}
+        ${status !== 'canceled' && !a.retireType ? `<button class="btn-small" data-retire-row="${a.id}">退職</button>` : ''}
         <button class="btn-danger" data-del="${a.id}">削除</button></details></td></tr>`;
     }),
     { sortKey: 'appoint', emptyText: `${C.fyLabel(currentFy())}の任用はありません。` },
@@ -2273,6 +2293,10 @@ function renderAppointmentsBody() {
   };
 }
 function printConditions(appt) {
+  if (appt.retireType && appt.retireDate !== appt.end) {
+    alert('退職日と任期の終了日が一致しないため、明示書の印刷を止めました。退職日を確認して保存してください。');
+    return openRetireForm(appt);
+  }
   const s = staffById(appt.staffId) || {};
   const set = DATA.settings;
   const pe = C.probationEnd(appt, set);
@@ -2324,19 +2348,44 @@ function renderEvaluationsBody() {
       <td><strong>${ev ? escapeHtml(ev.overall) : ''}</strong></td><td>${eligCell(a)}</td>
       <td>${ev && ev.wish === 'yes' ? '希望する' : ev && ev.wish === 'no' ? '<span class="badge warn">希望しない</span>' : '<span class="badge error">未回答</span>'}</td>
       <td>${ev ? escapeHtml(ev.evaluator) : ''}</td><td>${ev ? ev.evaluatedAt || '' : ''}</td>
-      <td class="actions"><button class="btn-small" data-eval="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button>${ev ? `<button class="btn-danger" data-del="${ev.id}">削除</button>` : ''}</td></tr>`),
+      <td class="actions"><button class="btn-small" data-eval="${a.staffId}">${C.hasGrades(ev) ? '編集' : '入力'}</button>${ev ? `<button class="btn-danger" data-del="${escapeHtml(ev.id)}">削除範囲を選ぶ</button>` : ''}</td></tr>`),
     missingOnly && seen.size ? '評価未入力の職員はいません。' : `${C.fyLabel(fy)}に任用のある職員がいません。`,
   );
   const tbl = document.getElementById('eval-table');
   tbl.querySelectorAll('[data-eval]').forEach((b) => (b.onclick = () => openEvalForm(b.dataset.eval, fy)));
   tbl.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
-    if (!confirm('この評価を削除しますか？')) return;
-    const evaluations = DATA.evaluations.filter((e) => e.id !== b.dataset.del);
-    if (writeStore({ ...DATA, evaluations }) !== 'ok') { alert(`評価を削除できませんでした。${saveFailText()}`); return; }
+    const ev = DATA.evaluations.find(e => e.id === b.dataset.del);
+    if (ev) openEvaluationRemoval(ev);
+  }));
+}
+function openEvaluationRemoval(ev) {
+  const who = `${C.fyLabel(ev.fiscalYear)}　${staffLabel(ev.staffId)}`;
+  openModal('人事評価の削除範囲を選ぶ', `<p><strong>${escapeHtml(who)}</strong></p>
+    <p>「評価だけを消す」で評語・点数・評価者・評価日・所見を消します。本人の希望、照会の回答記録、退職の意向・印、年数の記録は残ります。</p>
+    <p>現在の希望　${escapeHtml(C.WISH_LABEL[ev.wish] || '未回答')}　／　退職の意向　${escapeHtml(ev.retireText || (ev.retireIntent ? 'あり' : 'なし'))}　／　評価一覧の「退職」　${ev.retiredMark ? 'あり' : 'なし'}</p>
+    <div id="eval-remove-error" role="alert" class="error-text"></div>
+    <div class="row-actions"><button class="btn-secondary" id="eval-remove-cancel">キャンセル</button>
+    <button type="button" class="btn-primary" id="eval-clear-grades">評価だけを消す</button></div>
+    <details><summary>本人の希望や退職情報も含めて削除する場合</summary>
+    <p>この年度の評価記録を丸ごと削除します。本人の希望、照会の記録、退職の意向・印と評価一覧の年数確認記録も消えます。職員台帳・任用・退職手続きは残ります。</p>
+    <button type="button" class="btn-danger" id="eval-remove-all">この年度の評価記録をすべて削除</button></details>`);
+  const remove = all => {
+    if (all && !confirm(`${who}\n評価と本人の希望、照会の記録、退職の意向・印、年数確認記録も削除します。元に戻せません。よろしいですか？`)) return;
+    const evaluations = all ? DATA.evaluations.filter(e => e !== ev)
+      : DATA.evaluations.map(e => e === ev ? C.clearEvaluationGrades(e) : e);
+    if (writeStore({ ...DATA, evaluations }) !== 'ok') {
+      document.getElementById('eval-remove-error').textContent = `削除できませんでした。${saveFailText()}元の記録は残っています。`;
+      return;
+    }
     DATA.evaluations = evaluations;
     dataSaved = true;
     renderAll();
-  }));
+    closeModal();
+    showToast(all ? 'この年度の評価記録を削除しました。' : '評価だけを消しました。本人の希望や退職情報は残っています。');
+  };
+  document.getElementById('eval-remove-cancel').onclick = closeModal;
+  document.getElementById('eval-clear-grades').onclick = () => remove(false);
+  document.getElementById('eval-remove-all').onclick = () => remove(true);
 }
 function openEvalForm(staffId, fy) {
   const ev = C.evaluationFor(DATA, staffId, fy);
@@ -3143,9 +3192,11 @@ function renderImportPreviewInner() {
   const header = sheetRows(ws)[res.headerRow] || [];
   const mapping = used.map((f) => `<li>${escapeHtml(schema.fields[f][0])} ← 「${escapeHtml(header[res.map[f]])}」列</li>`).join('');
   const plan = planImport(kind, res.records, impEl('import-create-staff').checked);
-  const cols = used.filter((f) => f !== 'number' || kind === 'staff');
+  const cols = used.filter((f) => f !== 'number' || kind === 'staff' || kind === 'evaluations');
+  const blocked = plan.skip.some(x => x.identity) && !plan.add && !plan.update;
   box.innerHTML = `
     <h3>取込内容の確認</h3>
+    ${importMismatchHtml(plan.skip)}
     <div class="import-summary">
       <div><strong>見出し行：</strong>${res.headerRow + 1}行目</div>
       <div><strong>対応付けた列</strong><ul>${mapping}</ul></div>
@@ -3155,7 +3206,7 @@ function renderImportPreviewInner() {
     ${tableHtml(['行', ...cols.map((f) => escapeHtml(schema.fields[f][0]))], res.records.slice(0, 50).map((r) =>
       `<tr><td>${r._row}</td>${cols.map((f) => `<td>${escapeHtml(r[f])}</td>`).join('')}</tr>`))}
     ${res.records.length > 50 ? `<p class="muted">先頭50件を表示しています（全${res.records.length}件）。</p>` : ''}
-    <div class="row-actions"><button class="btn-primary" id="btn-import-run">この内容で取り込む</button></div>`;
+    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${blocked ? ' disabled' : ''}>${blocked ? '取り込める行がありません' : 'この内容で取り込む'}</button></div>`;
   impEl('btn-import-run').onclick = runImport;
 }
 /** 人事システムの職員名簿の取込確認 */
@@ -3284,12 +3335,32 @@ function renderNensuPreview(box, ws) {
   impEl('btn-import-run').onclick = runImport;
 }
 /** 人事評価の一覧（人事システム）の取込確認：見出しの名前で読んだ列と、取り出す情報を確認する */
+function importMismatchText(r, match) {
+  const people = match.candidates.map(st => `${st.number || '番号なし'} ${st.name}`).join('、');
+  return `原本　${r.number || '番号なし'} ${r.name || '氏名なし'}　／　台帳　${people || '該当なし'}　（${match.conflict}）`;
+}
+function importMismatchHtml(skips) {
+  const held = skips.filter(x => x.identity);
+  if (!held.length) return '';
+  return `<div class="years-alert identity-hold" role="alert"><strong>要確認　${held.length}件は取り込みません</strong>
+    <p>職員番号と氏名を照合し、原本または台帳を訂正してから再度取り込んでください。</p>
+    <ul>${held.map(x => `<li>${x.row}行目　${escapeHtml(x.reason)}</li>`).join('')}</ul></div>`;
+}
 function renderHyokaPreview(box, ws) {
   const res = C.parseHyokaIchiran(sheetRows(ws), DATA.settings);
   importState.result = res;
   importState.kind = 'hyoka';
   if (res.error) { box.innerHTML = `<p class="error-text">${escapeHtml(res.error)}</p>`; return; }
-  const recs = res.records;
+  const index = C.importStaffIndex(DATA);
+  const matches = new Map(res.records.map(r => [r, C.matchImportStaff(DATA, r, index)]));
+  const held = res.records.filter(r => matches.get(r).conflict)
+    .map(r => ({ row: r._row, identity: true, reason: importMismatchText(r, matches.get(r)) }));
+  const recs = res.records.filter(r => !matches.get(r).conflict);
+  if (held.length && !recs.length) {
+    box.innerHTML = `<h3>取込内容の確認（人事評価の一覧）</h3>${importMismatchHtml(held)}
+      <button class="btn-primary" id="btn-import-run" disabled>取り込める行がありません</button>`;
+    return;
+  }
   const fyOf = (r) => r.fiscalYear || currentFy();
   const cnt = (f) => recs.filter(f).length;
   const fys = [...new Set(recs.map(fyOf))].sort();
@@ -3298,13 +3369,14 @@ function renderHyokaPreview(box, ws) {
   if (!importState.yearsChoice) importState.yearsChoice = {};
   const choice = importState.yearsChoice;
   const sysOf = (r) => {
-    const hit = C.findStaffForMeibo(DATA, r);
+    const hit = matches.get(r).staff;
     return hit && r.years !== '' ? C.systemCycleYear(DATA, hit.id, fyOf(r)) : null;
   };
   const diffs = recs.filter((r) => { const y = sysOf(r); return y != null && y !== r.years; });
   const adoptOf = (r) => choice[r._row] || 'system';
   box.innerHTML = `
     <h3>取込内容の確認（人事評価の一覧）</h3>
+    ${importMismatchHtml(held)}
     ${diffs.length ? `<div class="years-alert">
       <div class="years-alert-title">⚠ 会計年度任用年数がシステムと違う職員が <strong>${diffs.length}人</strong> います。確認してください。</div>
       <div>基本的にはシステムの年目が正しいため、<strong>既定では「システムに合わせる」</strong>（ファイルの年数は取り込まない）になっています。ファイルのほうが正しい職員だけ「ファイルに合わせる」を選んでください。どちらに合わせたかは記録され、「年目・任用意向」タブで確認できます。</div>
@@ -3323,10 +3395,8 @@ function renderHyokaPreview(box, ws) {
     ${res.skipped.length ? `<details><summary>取り込まない行（${res.skipped.length}件）</summary><ul>${res.skipped.map((x) => `<li>${x.row}行目：${escapeHtml(x.reason)}</li>`).join('')}</ul></details>` : ''}
     ${noted.length ? `<details open><summary>確認が必要な行（${noted.length}件）</summary><ul>${noted.map((r) => `<li>${r._row}行目 ${escapeHtml(r.name)}：${r._notes.map(escapeHtml).join('／')}</li>`).join('')}</ul></details>` : ''}
     ${tableHtml(['行', '職員番号', '氏名', '所属・職名', '年度・期', '評価（合計）', '会計年度任用年数', '再度の任用の希望', '退職の意向', '職員台帳'], recs.slice(0, 300).map((r) => {
-      const hit = C.findStaffForMeibo(DATA, r);
+      const hit = matches.get(r).staff;
       const fy = fyOf(r);
-      const appt = hit ? C.latestAppointmentsOfFy(DATA, fy).find((a) => a.staffId === hit.id) : null;
-      const cur = appt ? C.yearInServiceOf(DATA, appt) : null;
       const pfy = r.years !== '' ? fy + Number(DATA.settings.reappointLimit) + 2 - r.years : null;
       const sys = sysOf(r);
       const differs = sys != null && sys !== r.years;
@@ -3341,7 +3411,7 @@ function renderHyokaPreview(box, ws) {
         <td>${r.retireIntent ? `<span class="badge warn">あり</span> <small>${escapeHtml(r.retireText)}</small>` : `<span class="muted">${escapeHtml(r.retireText || 'なし')}</span>`}</td>
         <td>${hit ? `<span class="badge">更新</span>` : '<span class="badge ok">新規</span>'}</td></tr>`;
     }), '取り込む職員がいません。')}
-    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${recs.length ? '' : ' disabled'}>この内容で取り込む</button>${diffs.length ? `<span class="warn-text">年数が違う${diffs.length}人は、選んだほうに合わせます</span>` : ''}</div>`;
+    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${recs.length ? '' : ' disabled'}>${held.length ? (recs.length ? `保留分を除く${recs.length}件を取り込む` : '取り込める行がありません') : 'この内容で取り込む'}</button>${diffs.length ? `<span class="warn-text">年数が違う${diffs.length}人は、選んだほうに合わせます</span>` : ''}</div>`;
   impEl('btn-import-run').onclick = runImport;
   // 選んでも画面を描き直さない（スクロール位置がそのままなので、続けて下の行を選べる）
   const sels = [...box.querySelectorAll('[data-years-row]')];
@@ -3440,15 +3510,19 @@ function planImport(kind, records, createStaff, apply = false) {
   if (kind === 'hyoka') {
     out.years = 0; out.wish = 0; out.retire = 0;
     const at = new Date().toISOString();
+    let index = C.importStaffIndex(target);
     for (const r of records) {
       const fy = r.fiscalYear || currentFy();
-      let s = C.findStaffForMeibo(target, r);
+      const match = C.matchImportStaff(target, r, index);
+      if (match.conflict) { out.skip.push({ row: r._row, identity: true, reason: importMismatchText(r, match) }); continue; }
+      let s = match.staff;
       if (!s) {
         s = { id: C.uid('st'), number: r.number || '', name: r.name, kana: r.kana || '', category: '会計年度任用職員', rosterDept: r.dept, rosterTitle: r.title, createdAt: at };
         target.staff.push(s);
         out.newStaff += 1;
+        index = C.importStaffIndex(target);
       } else {
-        if (r.number && !s.number) s.number = r.number;
+        if (r.number && !s.number) { s.number = r.number; index = C.importStaffIndex(target); }
         if (r.kana && !s.kana) s.kana = r.kana;
       }
       let ev = target.evaluations.find((e) => e.staffId === s.id && Number(e.fiscalYear) === Number(fy));
@@ -3515,6 +3589,7 @@ function planImport(kind, records, createStaff, apply = false) {
     }
     return out;
   }
+  let evalIndex = kind === 'evaluations' ? C.importStaffIndex(target) : null;
   for (const r of records) {
     if (kind === 'meibo') {
       let s = C.findStaffForMeibo(target, r);
@@ -3570,7 +3645,10 @@ function planImport(kind, records, createStaff, apply = false) {
       });
       out.add += 1;
     } else if (kind === 'evaluations') {
-      const s = ensureStaff(r);
+      const match = C.matchImportStaff(target, r, evalIndex);
+      if (match.conflict) { out.skip.push({ row: r._row, identity: true, reason: importMismatchText(r, match) }); continue; }
+      const s = match.staff || ensureStaff(r);
+      if (s && !match.staff) evalIndex = C.importStaffIndex(target);
       if (!s) { out.skip.push({ row: r._row, reason: `職員「${r.name}」が台帳にありません` }); continue; }
       const items = {};
       const [i1, i2] = target.settings.evalItems;
@@ -3592,6 +3670,10 @@ function runImport() {
   const snap = JSON.stringify(DATA);
   const prevSaved = dataSaved;
   const res = planImport(kind, result.records, kind === 'ninyoIchiran' || impEl('import-create-staff').checked, true);
+  if (!res.add && !res.update && res.skip.some(x => x.identity)) {
+    renderImportPreview();
+    return;
+  }
   const absent = rosterFull ? C.applyRosterPresence(DATA, rosterPresentIds(result.records), todayISO()) : [];
   const box = impEl('import-preview');
   if (!saveData({ quiet: true })) {
@@ -3606,6 +3688,7 @@ function runImport() {
   }
   initFiscalYearPicker();
   box.innerHTML = `<p class="success-text">取込が完了しました：新規 ${res.add}件／更新 ${res.update}件／スキップ ${res.skip.length + result.skipped.length}件${res.newStaff ? `／職員を自動追加 ${res.newStaff}人` : ''}</p>`;
+  box.innerHTML += importMismatchHtml(res.skip);
   if (kind === 'jinjiNinyo') {
     const fy = currentFy();
     const touched = (res.touched || []).map(staffById).filter(Boolean);
@@ -4525,7 +4608,7 @@ function wishSourceHtml(ev) {
   const src = ev && ev.wish && ev.wishSource;
   if (!src || src.via !== '照会の回答') return '';
   const day = C.toWarekiShort(String(src.at || '').slice(0, 10));
-  return `<div class="wish-source"><small class="muted" title="${escapeHtml(src.file || '')}">照会の回答（${escapeHtml(day)}取込）</small>${ev.wishNote ? `<small class="wish-note" title="${escapeHtml(ev.wishNote)}">備考：${escapeHtml(ev.wishNote)}</small>` : ''}</div>`;
+  return `<div class="wish-source"><small class="muted" title="${escapeHtml(src.file || '')}">照会の回答（${escapeHtml(day)}取込）</small>${src.row ? `<small class="muted">採用：${escapeHtml(src.file)}（${escapeHtml(String(src.row))}行目）</small>` : ''}${ev.wishNote ? `<small class="wish-note" title="${escapeHtml(ev.wishNote)}">備考：${escapeHtml(ev.wishNote)}</small>` : ''}</div>`;
 }
 /** 人事評価の一覧の会計年度任用年数がシステムと違ったときの記録（どちらに合わせたか） */
 /** 3年周期の年目を選んで直すプルダウン */
@@ -4648,10 +4731,13 @@ const REPLY_STATUS = {
   unreadable: ['読めない', 'error'],
   notFound: ['台帳にいない', 'error'],
   noAppt: ['対象外', ''],
+  mismatch: ['要確認（保留）', 'error'],
 };
-const wishBadge = (w, raw) => (w === 'yes' ? '<span class="badge ok">有（希望する）</span>' : w === 'no' ? '<span class="badge warn">無（希望しない）</span>' : `<span class="muted">${escapeHtml(raw || '空欄')}</span>`);
+const wishBadge =(w, raw) => (w === 'yes' ? '<span class="badge ok">有（希望する）</span>' : w === 'no' ? '<span class="badge warn">無（希望しない）</span>' : `<span class="muted">${escapeHtml(raw || '空欄')}</span>`);
 function openShokaiReplyImport(initialFiles) {
-  const loaded = []; // { name, size, records, error }
+  const loaded = []; // { name, size, bytes, records, error }
+  const pending = []; // 同じ名前で中身の違うファイル（差し替えるか確かめるまで使わない）：{ item }
+  const notices = []; // 同じ内容のため読み込まなかったファイルのお知らせ
   const choices = {};
   let fy = currentFy();
   let plan = null;
@@ -4672,38 +4758,106 @@ function openShokaiReplyImport(initialFiles) {
     <div class="row-actions end modal-actions"><button type="button" class="btn-primary" id="reply-run" disabled>この内容で取り込む</button></div>`, { wide: true });
   const preview = document.getElementById('reply-preview');
   const runBtn = document.getElementById('reply-run');
+  let reading = false;
+  const controls = ['reply-fy', 'reply-clear', 'reply-files', 'reply-folder'].map(id => document.getElementById(id));
   const addFiles = async (list) => {
-    const files = [...list].filter((f) => !/^~\$/.test(f.name));
+    if (reading) { showToast('読み込み中です。完了してからもう一度追加してください。'); return; }
+    reading = true;
+    controls.forEach(el => { el.disabled = true; });
+    preview.inert = true;
+    runBtn.disabled = true;
+    runBtn.textContent = '回答を読み込み中…';
+    try {
+      await readFiles([...list]);
+    } finally {
+      reading = false;
+      controls.forEach(el => { el.disabled = false; });
+      preview.inert = false;
+      if (preview.isConnected) render();
+    }
+  };
+  const readFiles = async (list) => {
+    const files = list.filter((f) => !/^~\$/.test(f.name));
     const skipped = [];
+    notices.length = 0;
     for (const f of files) {
       const path = f.webkitRelativePath || f.name;
       if (!/\.(xlsx|xlsm|xls)$/i.test(f.name)) { if (/\.zip$/i.test(f.name)) skipped.push(`${f.name}（ZIPは「すべて展開」してから、展開したフォルダを選んでください）`); continue; }
-      if (loaded.some((x) => x.name === path && x.size === f.size)) continue;
+      let item;
       try {
-        const wb = await readWorkbook(f);
+        // 大きさが同じでも中身が違えば別のファイル（直した原本など）。中身で見分ける
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const same = loaded.concat(pending.map(p => p.item)).find(x =>
+          x.bytes && x.bytes.length === bytes.length && x.bytes.every((b, i) => b === bytes[i]));
+        if (same) {
+          notices.push(same.name === path ? `${path}：読み込み済みのファイルと中身が同じため、もう一度は読み込みませんでした。`
+            : `${path}：「${same.name}」と中身が同じため、読み込みませんでした（同じファイルの写しのようです）。`);
+          continue;
+        }
+        const wb = XLSX.read(bytes, { type: 'array', cellDates: true });
         const records = [];
         let sheets = 0;
         for (const n of wb.SheetNames) {
           const res = C.parseShokaiReply(sheetRows(wb.Sheets[n]));
           if (res) { sheets += 1; records.push(...res.records); }
         }
-        loaded.push({ name: path, size: f.size, records, error: sheets ? '' : '見出し「氏名」「再任用の希望の有無」が見つかりません（照会の回答ではないようです）' });
+        item = { name: path, size: f.size, bytes, records, error: sheets ? '' : '見出し「氏名」「再任用の希望の有無」が見つかりません（照会の回答ではないようです）' };
       } catch (e) {
-        loaded.push({ name: path, size: f.size, records: [], error: `読み込めません：${e.message}` });
+        item = { name: path, size: f.size, records: [], error: `読み込めません：${e.message}` };
       }
+      // 同じ名前で中身が違う：黙って入れ替えず、差し替えるかを確かめる
+      if (loaded.some((x) => x.name === path)) {
+        const pi = pending.findIndex((p) => p.item.name === path);
+        if (pi >= 0) pending.splice(pi, 1);
+        pending.push({ item });
+        continue;
+      }
+      loaded.push(item);
     }
     if (skipped.length) showToast(`取り込めないファイル：${skipped.join('、')}`);
+    if (notices.length) showToast(notices.length === 1 ? notices[0] : `中身が同じファイル ${notices.length}件 は読み込みませんでした。`);
+  };
+  // そのファイルの回答があった職員について選んだ内容を消す（外す・差し替えたときに、古い選択を持ち越さない）
+  const forgetChoices = (fileName) => {
+    if (!plan) return;
+    for (const e of plan.entries) if (e.staffId && e.answers.some((x) => x.file === fileName)) delete choices[e.staffId];
+  };
+  const replaceFile = (i, yes) => {
+    const p = pending.splice(i, 1)[0];
+    if (!p) return;
+    if (yes) {
+      const idx = loaded.findIndex((x) => x.name === p.item.name);
+      if (idx >= 0) { forgetChoices(p.item.name); loaded.splice(idx, 1); }
+      loaded.push(p.item);
+    }
     render();
   };
+  const syncRun = (n) => {
+    runBtn.disabled = !n || pending.length > 0;
+    runBtn.textContent = pending.length ? '先に、ファイルを差し替えるかを選んでください' : n ? `この内容で取り込む（${n}人）` : '取り込む回答がありません';
+  };
   const render = () => {
-    if (!loaded.length) { preview.innerHTML = ''; runBtn.disabled = true; return; }
+    const noticeHtml = notices.length ? `<div class="reply-notices" id="reply-dup-note">${notices.map((n) => `<p class="hint">${escapeHtml(n)}</p>`).join('')}</div>` : '';
+    if (!loaded.length) { plan = null; preview.innerHTML = noticeHtml; runBtn.disabled = true; return; }
     const asOf = C.defaultAsOf(fy, todayISO());
     plan = C.planShokaiReplies(DATA, fy, loaded.filter((x) => !x.error), DATA.settings, asOf);
     // 確認が必要な行を先に、あとは所属の順
-    const rank = (e) => (['conflict', 'unreadable', 'notFound', 'differs'].includes(e.status) ? 0 : ['blank'].includes(e.status) ? 2 : ['same', 'noAppt'].includes(e.status) ? 3 : 1);
+    const rank = (e) => (['mismatch', 'conflict', 'unreadable', 'notFound', 'differs'].includes(e.status) ? 0 : ['blank'].includes(e.status) ? 2 : ['same', 'noAppt'].includes(e.status) ? 3 : 1);
     const es = sortByDeptEntries(plan.entries).map((e, i) => [e, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]);
     const cnt = (s) => es.filter((e) => e.status === s).length;
-    const willApply = es.filter((e) => e.status === 'apply' || (e.status === 'differs' && choices[e.staffId] !== 'keep') || (e.status === 'conflict' && ['yes', 'no'].includes(choices[e.staffId])));
+    // 人数は実際の取込と同じ判定で数える（選び直したときも同じ）
+    const counts = C.countShokaiChoices(plan.entries, choices);
+    const byStaff = new Map(plan.entries.filter((e) => e.staffId).map((e) => [e.staffId, e]));
+    const fileLabel = (x) => `${x.file.split('/').pop()}（${x.row}行目）`;
+    const wishWord = (w) => (w === 'yes' ? '有' : w === 'no' ? '無' : '');
+    // 食い違い：ファイルごとの回答と、どれを採るか（採らない回答は別の記録に残す）
+    const answersHtml = (e) => {
+      const d = C.shokaiReplyDecision(e, choices[e.staffId]);
+      return e.answers.filter((x) => x.wish).map((x) => {
+        const mark = !d ? '<span class="badge">未選択</span>' : d.answer === x ? '<span class="badge ok">採用</span>' : '<span class="badge">不採用（別に記録）</span>';
+        return `<li data-reply-answer="${escapeHtml(x.id)}" class="${d && d.answer === x ? 'chosen-file' : ''}">${mark} ${escapeHtml(fileLabel(x))}：${wishWord(x.wish)}${x.note ? `／備考：${escapeHtml(x.note)}` : ''}</li>`;
+      }).join('');
+    };
     const missDepts = {};
     plan.missing.forEach((a) => { (missDepts[a.dept || '（所属なし）'] = missDepts[a.dept || '（所属なし）'] || []).push(a); });
     loaded.sort((x, y) => x.name.localeCompare(y.name, 'ja'));
@@ -4719,61 +4873,121 @@ function openShokaiReplyImport(initialFiles) {
       }
       if (e.status === 'conflict') {
         const v = choices[e.staffId] || '';
-        return `<select class="reply-choice" data-reply-choice="${e.staffId}"><option value=""${v ? '' : ' selected'}>取り込まない（選んでください）</option><option value="yes"${v === 'yes' ? ' selected' : ''}>希望する（有）</option><option value="no"${v === 'no' ? ' selected' : ''}>希望しない（無）</option></select>`;
+        return `<select class="reply-choice${v ? ' chosen-file' : ''}" data-reply-choice="${e.staffId}"><option value=""${v ? '' : ' selected'}>取り込まない（どのファイルの回答を採るか選んでください）</option>
+          ${e.answers.filter((x) => x.wish).map((x) => `<option value="${escapeHtml(x.id)}"${v === x.id ? ' selected' : ''}>${escapeHtml(fileLabel(x))}の回答：${wishWord(x.wish)}</option>`).join('')}</select>`;
       }
       return `<span class="badge ${REPLY_STATUS[e.status][1]}">${REPLY_STATUS[e.status][0]}</span>`;
     };
     const reasonOf = (e) => (e.status === 'notFound' ? '職員番号・氏名で職員台帳に見つかりません'
       : e.status === 'noAppt' ? `${C.fyLabel(fy)}のフルタイム・パート（月額）の任用がありません`
-        : e.status === 'conflict' ? e.answers.filter((x) => x.wish).map((x) => `${escapeHtml(x.file.split('/').pop())}：${x.wish === 'yes' ? '有' : '無'}`).join('<br>')
-          : e.status === 'unreadable' ? `「${escapeHtml(e.answers.map((x) => x.wishRaw).filter(Boolean).join('・'))}」を有・無として読めません`
-            : e.status === 'differs' ? `登録済み：${C.WISH_LABEL[e.current]}${e.current && C.evaluationFor(DATA, e.staffId, fy)?.wishSource ? '（照会の回答）' : ''}` : '');
-    preview.innerHTML = `
+        : e.status === 'unreadable' ? `「${escapeHtml(e.answers.map((x) => x.wishRaw).filter(Boolean).join('・'))}」を有・無として読めません`
+          : e.status === 'differs' ? `登録済み：${C.WISH_LABEL[e.current]}${e.current && C.evaluationFor(DATA, e.staffId, fy)?.wishSource ? '（照会の回答）' : ''}` : '');
+    const reasonHtml = (e) => {
+      if (e.status === 'conflict') {
+        return `<div class="reply-reason"><small>採った回答の希望と備考だけを本人の回答に記録します。</small><ul class="reply-answers" data-reply-answers="${e.staffId}">${answersHtml(e)}</ul></div>`;
+      }
+      if (e.status === 'mismatch') {
+        const src = e.source;
+        return `<div class="reply-reason reply-mismatch" data-reply-mismatch="${escapeHtml(e.key)}"><small>${escapeHtml(e.mismatch)}<br>
+          原本：${escapeHtml(fileLabel({ file: src.file, row: src.row }))}　職員番号「${escapeHtml(src.number || '（空欄）')}」・氏名「${escapeHtml(src.name || '（空欄）')}」<br>
+          台帳：${e.candidates.length ? e.candidates.map((c) => `職員番号「${escapeHtml(c.number || '（なし）')}」・氏名「${escapeHtml(c.name)}」`).join('<br>') : '該当する職員がいません'}<br>
+          <strong>自動では取り込みません。</strong>原本（回答のExcel）の職員番号・氏名を直して保存し、もう一度選んでください（同じ名前のファイルは差し替えるかを確かめます）。</small></div>`;
+      }
+      const r = reasonOf(e);
+      return r ? `<div class="reply-reason"><small>${r}</small></div>` : '';
+    };
+    const nCheck = cnt('differs') + cnt('conflict') + cnt('unreadable') + cnt('notFound') + cnt('mismatch');
+    const nErr = cnt('conflict') + cnt('unreadable') + cnt('notFound') + cnt('mismatch');
+    // 同じ名前で中身の違うファイル：差し替えるかを選ぶまで取り込めない
+    const replaceHtml = pending.length ? `<div class="reply-replace" id="reply-replace"><p class="warn-text"><strong>同じ名前で中身の違うファイルがあります。</strong>差し替えると、前のファイルの読み取り結果と、そのファイルに回答があった職員について選んだ内容は使いません。</p>
+      <ul>${pending.map((p, i) => {
+        const old = loaded.find((x) => x.name === p.item.name);
+        const desc = (f) => (!f ? '—' : f.error ? escapeHtml(f.error) : `${f.records.length}人（記入あり ${f.records.filter((r) => r.wish).length}人）`);
+        return `<li>${escapeHtml(p.item.name)}　前：${desc(old)}／新：${desc(p.item)}
+          <button type="button" class="btn-small btn-primary" data-reply-replace="${i}">新しいファイルに差し替える</button>
+          <button type="button" class="btn-small" data-reply-keep="${i}">前のファイルのまま</button></li>`;
+      }).join('')}</ul></div>` : '';
+    preview.innerHTML = `${noticeHtml}${replaceHtml}
       <details class="reply-files"${loaded.some((f) => f.error) ? ' open' : ''}><summary>読み込んだファイル：${loaded.length}ファイル${loaded.some((f) => f.error) ? `（<span class="error-text">読めないファイル ${loaded.filter((f) => f.error).length}件</span>）` : ''}　（ファイルごとの人数・外す）</summary>
       ${tableHtml(['ファイル', '読み取った行', ''], fileRows)}</details>
       <div class="mini-stats" id="reply-stats">${miniStats([
-        ['取り込む', `${willApply.length}人`, 'ok'],
-        ['うち希望する（有）', `${willApply.filter((e) => (e.status === 'conflict' ? choices[e.staffId] : e.wish) === 'yes').length}人`],
-        ['うち希望しない（無）', `${willApply.filter((e) => (e.status === 'conflict' ? choices[e.staffId] : e.wish) === 'no').length}人`, 'warn'],
-        ['確認が必要', `${cnt('differs') + cnt('conflict') + cnt('unreadable') + cnt('notFound')}人`, cnt('conflict') + cnt('unreadable') + cnt('notFound') ? 'err' : ''],
+        ['取り込む', `<span data-reply-count="applied">${counts.applied}</span>人`, 'ok'],
+        ['うち希望する（有）', `<span data-reply-count="yes">${counts.yes}</span>人`],
+        ['うち希望しない（無）', `<span data-reply-count="no">${counts.no}</span>人`, 'warn'],
+        ['確認が必要', `${nCheck}人`, nErr ? 'err' : ''],
         ['空欄（未記入）', `${cnt('blank')}人`, cnt('blank') ? 'warn' : ''],
         ['まだ回答がない', `${plan.missing.length}人`, plan.missing.length ? 'err' : ''],
       ])}</div>
-      ${tableHtml(['所属名', '氏名', '回答', '備考（所属の記入）', '取込・確認すること'], es.map((e) => `<tr class="${['conflict', 'unreadable', 'notFound'].includes(e.status) ? 'row-warning' : e.status === 'differs' ? 'row-years-diff' : ['same', 'noAppt'].includes(e.status) ? 'row-muted' : ''}">
+      ${cnt('mismatch') ? `<p class="warn-text" id="reply-mismatch-note">職員番号と氏名が職員台帳と食い違う、またはどの職員か決まらない回答が ${cnt('mismatch')}件 あります。この回答は取り込みません。原本の記入と台帳の両方を下の表で確かめ、原本を直してから取り込み直してください。</p>` : ''}
+      ${tableHtml(['所属名', '氏名', '回答', '備考（所属の記入）', '取込・確認すること'], es.map((e) => `<tr class="${['mismatch', 'conflict', 'unreadable', 'notFound'].includes(e.status) ? 'row-warning' : e.status === 'differs' ? 'row-years-diff' : ['same', 'noAppt'].includes(e.status) ? 'row-muted' : ''}">
         <td>${escapeHtml(e.dept || '')}</td><td>${e.staffId ? nameLink(e.staffId) : escapeHtml(e.name)}<br><small class="muted">${escapeHtml(e.number || staffById(e.staffId)?.number || '')}</small></td>
-        <td>${e.status === 'conflict' ? '<span class="badge error">食い違い</span>' : wishBadge(e.wish, e.answers.map((x) => x.wishRaw).filter(Boolean)[0])}</td>
-        <td>${e.note ? `${e.retireWord ? '<span class="badge warn">退職の記入</span> ' : ''}${escapeHtml(e.note)}` : ''}</td>
-        <td>${choiceCell(e)}${reasonOf(e) ? `<div class="reply-reason"><small>${reasonOf(e)}</small></div>` : ''}</td></tr>`), '回答の行がありません。')}
+        <td>${e.status === 'conflict' ? '<span class="badge error">食い違い</span>' : wishBadge(e.status === 'mismatch' ? e.answers[0].wish : e.wish, e.answers.map((x) => x.wishRaw).filter(Boolean)[0])}</td>
+        <td>${e.status === 'conflict' ? (e.note ? `${e.retireWord ? '<span class="badge warn">退職の記入</span> ' : ''}<small class="muted">ファイルごとの備考は右の欄</small>` : '')
+          : e.note ? `${e.retireWord ? '<span class="badge warn">退職の記入</span> ' : ''}${escapeHtml(e.note)}` : ''}</td>
+        <td>${choiceCell(e)}${reasonHtml(e)}</td></tr>`), '回答の行がありません。')}
       ${es.some((e) => e.retireWord) ? '<p class="warn-text">備考に退職について書かれている職員がいます。退職が決まっていれば、右上の「退職を登録」から登録してください（ここでは本人の希望だけを取り込みます）。</p>' : ''}
       ${plan.missing.length ? `<details class="gone-details" open><summary>まだ回答がない職員：${plan.missing.length}人（${Object.keys(missDepts).length}所属）　照会の対象で、どのファイルにも「有・無」の記入がありません</summary>
         ${tableHtml(['所属名', '人数', '職員'], Object.entries(missDepts).map(([d, as]) => `<tr><td>${escapeHtml(d)}</td><td>${as.length}人</td><td>${as.map((a) => escapeHtml(staffLabel(a.staffId))).join('、')}</td></tr>`))}</details>` : '<p class="success-text">照会の対象の職員は、全員分の回答がそろっています。</p>'}`;
-    runBtn.disabled = !willApply.length;
-    runBtn.textContent = willApply.length ? `この内容で取り込む（${willApply.length}人）` : '取り込む回答がありません';
-    preview.querySelectorAll('[data-reply-remove]').forEach((b) => (b.onclick = () => { loaded.splice(Number(b.dataset.replyRemove), 1); render(); }));
-    // 選んでも画面を描き直さない（スクロール位置がそのまま）。人数だけ数え直す
+    syncRun(counts.applied);
+    preview.querySelectorAll('[data-reply-remove]').forEach((b) => (b.onclick = () => {
+      const f = loaded.splice(Number(b.dataset.replyRemove), 1)[0];
+      if (f) {
+        forgetChoices(f.name);
+        const pi = pending.findIndex(p => p.item.name === f.name);
+        if (pi >= 0) pending.splice(pi, 1);
+      }
+      render();
+    }));
+    preview.querySelectorAll('[data-reply-replace]').forEach((b) => (b.onclick = () => replaceFile(Number(b.dataset.replyReplace), true)));
+    preview.querySelectorAll('[data-reply-keep]').forEach((b) => (b.onclick = () => replaceFile(Number(b.dataset.replyKeep), false)));
+    // 選んでも画面を描き直さない（スクロール位置がそのまま）。人数（総数と有無）と、採るファイルの表示だけ直す
     preview.querySelectorAll('[data-reply-choice]').forEach((s) => (s.onchange = () => {
-      choices[s.dataset.replyChoice] = s.value;
-      s.classList.toggle('chosen-file', s.value === 'reply');
-      const n = es.filter((e) => e.status === 'apply' || (e.status === 'differs' && choices[e.staffId] !== 'keep') || (e.status === 'conflict' && ['yes', 'no'].includes(choices[e.staffId]))).length;
-      runBtn.disabled = !n;
-      runBtn.textContent = n ? `この内容で取り込む（${n}人）` : '取り込む回答がありません';
-      const st = preview.querySelector('#reply-stats .mini-stat.ok .mini-value');
-      if (st) st.textContent = `${n}人`;
+      const id = s.dataset.replyChoice;
+      if (s.value) choices[id] = s.value; else delete choices[id];
+      const e = byStaff.get(id);
+      s.classList.toggle('chosen-file', e && e.status === 'conflict' ? !!s.value : s.value === 'reply');
+      if (e && e.status === 'conflict') {
+        const ul = preview.querySelector(`[data-reply-answers="${id}"]`);
+        if (ul) ul.innerHTML = answersHtml(e);
+      }
+      const c = C.countShokaiChoices(plan.entries, choices);
+      preview.querySelectorAll('[data-reply-count]').forEach((el) => { el.textContent = String(c[el.dataset.replyCount]); });
+      syncRun(c.applied);
     }));
   };
-  document.getElementById('reply-fy').onchange = (e) => { fy = Number(e.target.value); render(); };
+  document.getElementById('reply-fy').onchange = (e) => {
+    fy = Number(e.target.value);
+    Object.keys(choices).forEach(k => delete choices[k]);
+    render();
+  };
   document.getElementById('reply-folder').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
   document.getElementById('reply-files').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
-  document.getElementById('reply-clear').onclick = () => { loaded.length = 0; Object.keys(choices).forEach((k) => delete choices[k]); render(); };
+  document.getElementById('reply-clear').onclick = () => { loaded.length = 0; pending.length = 0; notices.length = 0; Object.keys(choices).forEach((k) => delete choices[k]); render(); };
   const drop = document.getElementById('reply-drop');
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
   runBtn.onclick = () => {
-    if (!plan) return;
+    if (reading || !plan || pending.length) return;
+    const oldErr = document.getElementById('reply-save-error');
+    if (oldErr) oldErr.remove();
+    // 保存できなかったら全部取り消すため、変える前の本人の回答の記録を控える（新しく作った記録は末尾に足される）
+    const evCount = DATA.evaluations.length;
+    const affected = new Set(plan.entries.filter(e => C.shokaiReplyDecision(e, choices[e.staffId])).map(e => e.staffId));
+    const before = DATA.evaluations.filter(ev => Number(ev.fiscalYear) === fy && affected.has(ev.staffId)).map(ev => [ev, { ...ev }]);
     const res = C.applyShokaiReplies(DATA, fy, plan.entries, choices, new Date().toISOString());
-    saveData();
-    renderAll();
+    if (!saveDataQuick(undefined, { quiet: true })) {
+      DATA.evaluations.splice(evCount);
+      for (const [ev, old] of before) {
+        Object.keys(ev).forEach((k) => { if (!(k in old)) delete ev[k]; });
+        Object.assign(ev, old);
+      }
+      // ファイル・選んだ内容・表示はそのまま。失敗だけを知らせ、もう一度押せるようにする
+      preview.insertAdjacentHTML('afterbegin', `<div class="import-summary" id="reply-save-error" role="alert"><p class="error-text">${escapeHtml(saveFailText())}本人の希望は取り込んでいません（登録は元のままです）。</p>
+        <p>読み込んだファイルと選んだ内容はそのままです。保存できる状態にしてから、もう一度「この内容で取り込む」を押してください。</p></div>`);
+      document.getElementById('reply-save-error').scrollIntoView({ block: 'nearest' });
+      return;
+    }
     const left = C.shokaiTargets(DATA, fy, DATA.settings, C.defaultAsOf(fy, todayISO())).targets.length;
     preview.innerHTML = `<div class="import-summary"><p class="success-text">本人の希望を ${res.applied}人 取り込みました（希望する ${res.yes}人・希望しない ${res.no}人）${res.skipped ? `。選ばなかった ${res.skipped}人 は取り込んでいません` : ''}。</p>
       <p>${left ? `本人の希望がまだ未回答の職員は <strong>${left}人</strong> です。` : '本人の希望が未回答の職員はいなくなりました。'}「年目・任用意向」タブで確認できます（希望しない職員は、翌年度の見込みが「残らない見込み」になります）。</p>
@@ -4781,6 +4995,8 @@ function openShokaiReplyImport(initialFiles) {
     runBtn.disabled = true;
     runBtn.textContent = '取り込みました';
     loaded.length = 0;
+    plan = null;
+    Object.keys(choices).forEach((k) => delete choices[k]);
     const re = document.getElementById('reply-reshokai');
     if (re) re.onclick = () => { closeModal(); setTimeout(openShokaiZip); };
     showToast(`照会の回答を取り込みました（${res.applied}人）`);

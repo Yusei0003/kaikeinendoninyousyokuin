@@ -1772,3 +1772,70 @@ test('退職手続きのやり残し：手続き・離職票の希望が残る�
   assert.ok(C.retireTodoList(d, '2026-12-18').some((x) => x.appt.id === 'a3' && x.wishPending && x.left === 1));
   assert.strictEqual(C.homeWorkCounts(d, 2026, '2026-12-18', d.settings, 0).retireLeft, 3);
 });
+
+test('人事評価と照会の照合で番号違い・同姓同名・重複番号を保留する', () => {
+  const d = baseData();
+  const match = (number, name = '山田花子') => C.matchImportStaff(d, {number, name});
+  assert.equal(match('１００１').staff.id, 's1');
+  assert.ok(match('01001').conflict);
+  assert.ok(match('1001', '別人').conflict);
+  d.staff.push({ id:'s2', number:'1002', name:'山田　花子' });
+  assert.ok(match('').conflict);
+  assert.equal(match('1002').staff.id, 's2');
+  d.staff.push({ id:'s3', number:'1001', name:'別人' });
+  assert.ok(match('1001').conflict);
+});
+
+test('退職登録後は任期を延長できない', () => {
+  const a = appt({ end:'2026-06-30' });
+  assert.equal(errors(C.validateRenewal(a, '2026-08-31')).length, 0);
+  a.retireType = 'mid';
+  a.retireDate = a.end;
+  assert.match(errors(C.validateRenewal(a, '2026-08-31'))[0].msg, /退職/);
+});
+
+test('評価だけの削除では希望・備考・出典・退職の印を保持する', () => {
+  const keep = { wish:'yes', wishNote:'本人確認済', wishSource:{file:'回答.xlsx'}, retiredMark:true, retireIntent:true };
+  const ev = { ...keep, overall:'A', items:{a:1}, totalScore:20, periodGrades:['A'] };
+  const out = C.clearEvaluationGrades(ev);
+  for (const k of Object.keys(keep)) assert.deepEqual(out[k], keep[k]);
+  assert.equal(out.overall, '');
+  assert.deepEqual(out.items, {});
+  assert.equal(out.totalScore, undefined);
+  assert.equal(out.periodGrades, undefined);
+  assert.equal(ev.overall, 'A');
+});
+
+test('照会の不一致行は除外し、採用した原本に応じた件数・備考・出典だけを登録する', () => {
+  const d = baseData();
+  d.appointments.push(appt({payType:'monthly'}));
+  const file = (name, wish, number = '1001') => ({name, records:[{_row:2, number, name:'山田花子', wish, note:name}]});
+  const files = [file('A','yes'), file('B','no'), file('C','yes','1002')];
+  const {entries} = C.planShokaiReplies(d, 2026, files, d.settings, '2026-06-01');
+  assert.equal(entries.filter(e=>e.status==='mismatch').length, 1);
+  assert.equal(C.countShokaiChoices(entries, {}).applied, 0);
+  assert.equal(C.countShokaiChoices(entries, {s1:'A#0'}).yes, 1);
+  const choices = {s1:'B#0'};
+  const counts = C.countShokaiChoices(entries, choices);
+  assert.deepEqual(counts, { applied:1, yes:0, no:1, skipped:0 });
+  assert.deepEqual(C.applyShokaiReplies(d, 2026, entries, choices), counts);
+  const ev = d.evaluations[0];
+  assert.equal(ev.wishSource.file, 'B');
+  assert.equal(ev.wishSource.row, 2);
+  assert.equal(ev.wishNote, 'B');
+  assert.deepEqual(ev.wishRejected.map(r=>r.file), ['A']);
+});
+
+test('空欄の別ファイルの備考は記入のある回答に混ぜない', () => {
+  const d = baseData();
+  d.appointments.push(appt({ payType:'monthly' }));
+  const record = {number:'1001', name:'山田花子', _row:2};
+  const files = [
+    {name:'全体.xlsx', records:[{...record, wish:'', note:'退職予定'}]},
+    {name:'所属.xlsx', records:[{...record, wish:'yes', note:'確認済み'}]},
+  ];
+  const plan = C.planShokaiReplies(d, 2026, files, d.settings, '2026-06-01');
+  C.applyShokaiReplies(d, 2026, plan.entries, {});
+  assert.equal(d.evaluations[0].wishNote, '確認済み');
+  assert.equal(d.evaluations[0].wishSource.file, '所属.xlsx');
+});

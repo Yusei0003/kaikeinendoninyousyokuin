@@ -937,6 +937,9 @@
     const MAN = (ch) => `【市】市マニュアル${ch}`;
 
     if (!appt.staffId) err('職員が選択されていません。');
+    if (appt.retireType && appt.end !== appt.retireDate) {
+      err('退職日と任期の終了日が一致しません。「退職の確認」から退職日を確認して保存してください。');
+    }
     const s = parseISO(appt.start);
     const e = parseISO(appt.end);
     if (!s) err('任期の開始日が正しくありません。');
@@ -1073,6 +1076,7 @@
   /** 任期の更新（同一会計年度内での任期の延長）の検査 */
   function validateRenewal(appt, newEnd) {
     const issues = [];
+    if (appt.retireType) return [{ level: 'error', msg: '退職登録済みの任用です。「退職・残留」で退職日と任期を確認してください。' }];
     if (!parseISO(newEnd)) {
       issues.push({ level: 'error', msg: '更新後の終了日が正しくありません。' });
       return issues;
@@ -1217,6 +1221,12 @@
   /** 評語（評価項目・総合評価）が入力されているか。可否・希望だけの記録は評価未入力とみなす */
   function hasGrades(ev) {
     return !!(ev && (ev.overall || Object.values(ev.items || {}).some(Boolean)));
+  }
+  // 評価の訂正で本人の回答・退職の印・年数や取込元を消さない。
+  function clearEvaluationGrades(ev) {
+    const out = { ...ev, items: {}, overall: '', evaluator: '', evaluatedAt: '', comment: '', recommend: '' };
+    for (const key of ['periodGrades', 'totalScore', 'period']) delete out[key];
+    return out;
   }
   /** 評価項目の結果から総合評価の目安を出す（段階の平均を四捨五入） */
   function suggestOverall(itemGrades, gradeScale) {
@@ -2465,6 +2475,37 @@
     };
   }
 
+  // 評価・照会回答用。番号の先頭ゼロは保持し、入力された番号と氏名の両方を照合する。
+  function importStaffIndex(data) {
+    const numbers = new Map(), names = new Map();
+    const put = (map, key, st) => {
+      if (!key) return;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(st);
+    };
+    for (const st of data.staff) {
+      put(numbers, searchKey(st.number), st);
+      put(names, searchKey(st.name), st);
+    }
+    return { numbers, names };
+  }
+  function matchImportStaff(data, rec, index = importStaffIndex(data)) {
+    const number = searchKey(rec.number), name = searchKey(rec.name);
+    const byNo = index.numbers.get(number) || [], byName = index.names.get(name) || [];
+    const candidates = [...new Set([...byNo, ...byName])];
+    const hold = conflict => ({ staff: null, conflict, candidates });
+    const ok = staff => ({ staff, conflict: '', candidates });
+    if (byNo.length > 1) return hold('同じ職員番号が台帳に複数あります');
+    if (byNo.length) {
+      if (name && !byName.includes(byNo[0])) return hold('職員番号と氏名が一致しません');
+      return ok(byNo[0]);
+    }
+    if (!name) return hold('氏名がなく、台帳の職員を特定できません');
+    if (byName.length > 1) return hold('同姓同名のため職員を特定できません');
+    if (byName.length && number && searchKey(byName[0].number)) return hold('氏名は一致しますが、職員番号が違います');
+    return ok(byName[0] || null);
+  }
+
   /** 名簿で職員を探す：職員番号 → 氏名と生年月日 → 氏名（1人に決まる場合） */
   function findStaffForMeibo(data, rec) {
     if (rec.number) {
@@ -3362,29 +3403,46 @@
    * 回答ファイル（複数）をまとめて、職員ごとの取込の見込みを作る。
    * files: [{ name, records }]（records は parseShokaiReply の結果。1ファイルに複数シートがあればつなげて渡す）
    * 同じ職員が複数のファイル（全体と各課など）にあれば、記入のある回答を使う。回答が食い違えば「食い違い」。
+   * 職員番号と氏名が台帳と食い違う・どの職員か決まらない行は、職員に結び付けずに「mismatch」（原本を直して取り込み直す）。
    * 戻り値：{ entries, missing, fy }
    *   entries[].status：apply（取り込む）・same（登録済みと同じ）・differs（登録済みと違う）・conflict（ファイルどうしで食い違い）
    *                     blank（空欄）・unreadable（読めない）・notFound（台帳にいない）・noAppt（その年度の対象の任用がない）
+   *                     mismatch（職員番号・氏名が台帳と食い違う・曖昧。source に原本の記入、candidates に台帳の職員、mismatch に理由）
+   *   entries[].answers[].id：ファイルの中の回答を指す印（食い違いのときに、どのファイルの回答を採るかの選択に使う）
    *   missing：照会の対象（未回答）のうち、どのファイルにも回答がない職員（所属ごとの催促用）
    */
   function planShokaiReplies(data, fy, files, settings, asOf) {
     const byKey = new Map();
     const fyAppts = latestAppointmentsOfFy(data, fy);
+    const held = [];
+    const staffIndex = importStaffIndex(data);
     for (const f of files) {
-      for (const r of f.records || []) {
-        const st = findStaffForMeibo(data, r);
+      (f.records || []).forEach((r, j) => {
+        const answer = { id: `${f.name}#${j}`, file: f.name, row: r._row, wish: r.wish, wishRaw: r.wishRaw, unreadable: r.unreadable, note: r.note, dept: r.dept };
+        // 職員番号と氏名の照合は職員台帳の取込などと共通（決まらなければ staff は null、食い違い・曖昧なら conflict に理由）
+        const m = matchImportStaff(data, r, staffIndex);
+        if (m && m.conflict) {
+          held.push({ key: `!${answer.id}`, staffId: '', name: r.name, number: r.number, dept: r.dept, answers: [answer], mismatch: m.conflict,
+            source: { file: f.name, row: r._row, number: r.number, name: r.name, dept: r.dept },
+            candidates: (m.candidates || []).map((s) => ({ id: s.id, number: s.number || '', name: s.name || '' })) });
+          return;
+        }
+        const st = m && m.staff;
         const key = st ? st.id : `?${r.number}|${String(r.name).replace(/[\s　]/g, '')}`;
         if (!byKey.has(key)) byKey.set(key, { key, staffId: st ? st.id : '', name: st ? st.name : r.name, number: st ? st.number || r.number : r.number, dept: r.dept, answers: [] });
         const e = byKey.get(key);
-        e.answers.push({ file: f.name, row: r._row, wish: r.wish, wishRaw: r.wishRaw, unreadable: r.unreadable, note: r.note, dept: r.dept });
+        e.answers.push(answer);
         if (!e.dept && r.dept) e.dept = r.dept;
-      }
+      });
     }
     const entries = [];
+    // 食い違い・曖昧な行は取り込まない（どの職員の回答か決めない。未回答の数え方にも入れない）
+    for (const e of held) entries.push({ ...e, appt: null, current: '', wish: '', values: [], note: e.answers[0].note || '', file: e.source.file, status: 'mismatch', retireWord: /退職|辞職|辞退|やめ|辞め/.test(e.answers[0].note || '') });
     for (const e of byKey.values()) {
       const filled = e.answers.filter((x) => x.wish);
       const values = [...new Set(filled.map((x) => x.wish))];
-      const notes = [...new Set(e.answers.map((x) => x.note).filter(Boolean))];
+      // 有効な回答があれば、空欄・判読不能な別の原本から備考を引き継がない。
+      const notes = [...new Set((filled.length ? filled : e.answers).map((x) => x.note).filter(Boolean))];
       const appt = e.staffId ? fyAppts.find((a) => a.staffId === e.staffId) : null;
       const ev = e.staffId ? evaluationFor(data, e.staffId, fy) : null;
       const current = (ev && ev.wish) || '';
@@ -3406,29 +3464,56 @@
     return { entries, missing, fy };
   }
   /**
-   * 回答を取り込む。choices[staffId]：differs は 'reply'（回答に合わせる・既定）か 'keep'、conflict は 'yes'/'no'（選ばなければ取り込まない）
-   * 本人の希望（wish）と、どこから入れたか（wishSource）・備考（wishNote）を記録する。戻り値：取り込んだ人数など
+   * 1人分の回答から、取り込む希望を決める（取込と、選んでいる間の人数の表示で同じ判定を使う）。
+   * ch：differs は 'reply'（既定）か 'keep'、conflict は採るファイルの回答の id（answers[].id）か、旧来の 'yes'/'no'（その記入の最初のファイル）
+   * 戻り値：取り込まないときは null。取り込むときは { wish, file, note, answer（採った回答）, rejected（採らなかった記入のある回答） }
+   */
+  function shokaiReplyDecision(e, ch) {
+    if (e.status === 'apply' || (e.status === 'differs' && ch !== 'keep')) return { wish: e.wish, file: e.file, note: e.note || '', answer: null, rejected: [] };
+    if (e.status !== 'conflict' || !ch) return null;
+    const filled = e.answers.filter((x) => x.wish);
+    const pick = ch === 'yes' || ch === 'no' ? filled.find((x) => x.wish === ch) : filled.find((x) => x.id === ch);
+    if (!pick) return null;
+    return { wish: pick.wish, file: pick.file, note: pick.note || '', answer: pick, rejected: filled.filter((x) => x !== pick) };
+  }
+  /** 選んでいる内容で取り込む人数（取り込む・うち有・うち無・選ばず取り込まない） */
+  function countShokaiChoices(entries, choices) {
+    const out = { applied: 0, yes: 0, no: 0, skipped: 0 };
+    for (const e of entries) {
+      const d = shokaiReplyDecision(e, (choices || {})[e.staffId]);
+      if (d) { out.applied += 1; out[d.wish] += 1; } else if (['differs', 'conflict'].includes(e.status)) out.skipped += 1;
+    }
+    return out;
+  }
+  /**
+   * 回答を取り込む。choices[staffId] は shokaiReplyDecision と同じ（conflict は選ばなければ取り込まない）
+   * 本人の希望（wish）と、どこから入れたか（wishSource）・備考（wishNote）を記録する。
+   * 食い違いで採らなかったファイルの回答は、wishRejected に別に残す。戻り値：取り込んだ人数など
    */
   function applyShokaiReplies(data, fy, entries, choices, atISO) {
     const at = atISO || new Date().toISOString();
     const out = { applied: 0, yes: 0, no: 0, skipped: 0 };
+    const byStaff = new Map();
+    for (const ev of data.evaluations) {
+      if (Number(ev.fiscalYear) === Number(fy) && !byStaff.has(ev.staffId)) byStaff.set(ev.staffId, ev);
+    }
     for (const e of entries) {
-      const ch = (choices || {})[e.staffId];
-      let wish = '';
-      if (e.status === 'apply') wish = e.wish;
-      else if (e.status === 'differs') wish = ch === 'keep' ? '' : e.wish;
-      else if (e.status === 'conflict') wish = ch === 'yes' || ch === 'no' ? ch : '';
-      if (!wish) { if (['differs', 'conflict'].includes(e.status)) out.skipped += 1; continue; }
-      let ev = evaluationFor(data, e.staffId, fy);
+      const d = shokaiReplyDecision(e, (choices || {})[e.staffId]);
+      if (!d) { if (['differs', 'conflict'].includes(e.status)) out.skipped += 1; continue; }
+      let ev = byStaff.get(e.staffId);
       if (!ev) {
         ev = { id: uid('ev'), staffId: e.staffId, fiscalYear: fy, items: {}, overall: '', recommend: '', wish: '', evaluator: '', evaluatedAt: '', comment: '' };
         data.evaluations.push(ev);
+        byStaff.set(e.staffId, ev);
       }
-      ev.wish = wish;
-      ev.wishSource = { via: '照会の回答', file: e.file, at, before: e.current || '' };
-      if (e.note) ev.wishNote = e.note; else delete ev.wishNote;
+      ev.wish = d.wish;
+      ev.wishSource = { via: '照会の回答', file: d.file, at, before: e.current || '' };
+      if (d.answer) ev.wishSource.row = d.answer.row;
+      if (d.note) ev.wishNote = d.note; else delete ev.wishNote;
+      // 新しい配列にする（取り消すときに元の配列のまま戻せるように）
+      if (d.rejected.length) ev.wishRejected = [...(ev.wishRejected || []), ...d.rejected.map((x) => ({ via: '照会の回答', file: x.file, row: x.row, wish: x.wish, note: x.note || '', at }))];
       out.applied += 1;
-      out[wish] += 1;
+      out[d.wish] += 1;
     }
     return out;
   }
@@ -3789,7 +3874,7 @@
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
     BOSHU_HEADERS, BOSHU_DEFAULT_REQUIREMENT, boshuRows, boshuAssignCodes, buildBoshuXlsx, boshuCode, boshuDeptLabel, boshuKubunLabel, boshuDefaultRemark, toZenkaku,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, parseShokaiReply, planShokaiReplies, applyShokaiReplies, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, homeWorkCounts, unregisteredStaff, hireDraftKey, makeHireDraft, hireDraftStatus, pruneHireDrafts, hireResumeTargets, staffSearch, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, parseShokaiReply, planShokaiReplies, shokaiReplyDecision, countShokaiChoices, applyShokaiReplies, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, homeWorkCounts, unregisteredStaff, hireDraftKey, makeHireDraft, hireDraftStatus, pruneHireDrafts, hireResumeTargets, staffSearch, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,
@@ -3801,10 +3886,10 @@
     hasSalaryRef, salaryRefLabel, parseSalaryTable, salaryTableSummary, salaryVersionAt, salaryAsOf, salaryAmount, matchSalary, planSalaryRevision, applySalaryRevision,
     CARRY_FIELDS, AUTO_FIELDS, previousAppointment, carryOverAppointment, appointmentAutoValues, fillAutoValues,
     HYOKA_COLUMNS, systemCycleYear, parseWish, parseRetireIntent, parseHyokaIchiran,
-    parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, hasAppointmentOn,
+    parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, importStaffIndex, matchImportStaff, hasAppointmentOn,
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
-    evaluationFor, hasGrades, suggestOverall, missingEvaluations, buildNextYearPlan, reappointCheckKey, reappointSelection,
+    evaluationFor, hasGrades, clearEvaluationGrades, suggestOverall, missingEvaluations, buildNextYearPlan, reappointCheckKey, reappointSelection,
     reappointEligibility, RETIRE_LABEL, RETIRE_PROCS, retirementProgress, retirementProgressText, retirementTodo, retireTodoList, mergeRetireProcs, searchKey, matchesStaff, CONTINUATION_LABEL, latestAppointmentsOfFy, retireAppointmentsOfFy,continuationStatus, recruitNeeds, careerOf, fiscalYearSummary, fiscalYearsInData,
     applicantTotal, rankApplicants,
     KAMOKU_FIELDS, normBudget, deptShort, kamokuKey, parseKamoku, kamokuOfFy, importKamoku, copyKamoku, kamokuOfAppointment, appointmentsOfKamoku, kamokuApplies,
