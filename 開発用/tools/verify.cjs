@@ -10,6 +10,7 @@ const jobs = [
   ['check-retirement.cjs'],
   ['check-review.cjs'],
   ['check-replies.cjs'],
+  ['check-followup.cjs'],
   ['check-response.cjs'],
 ];
 for (const args of jobs) {

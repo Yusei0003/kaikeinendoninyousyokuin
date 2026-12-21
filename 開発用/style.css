@@ -696,6 +696,14 @@ td.kamoku-cell { white-space: nowrap; font-size: 12px; }
 .hyoka-col { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; background: #fff; }
 .hyoka-col small { color: var(--muted); font-size: 11px; }
 .hyoka-col.key { border-color: #c7d7fb; background: #f5f8ff; font-weight: 600; }
+.hyoka-dup-group { margin: 8px 0; padding: 8px 12px; border: 1px solid #e6aa22; border-radius: 8px; background: #fff; }
+.hyoka-dup-group legend { font-weight: 600; padding: 0 6px; }
+.hyoka-dup-group label { display: block; padding-block: 6px; font-size: 13px; }
+.input-invalid { border-color: var(--danger) !important; outline-color: var(--danger); }
+.date-error { display: block; margin-top: 4px; }
+#rehire-confirm label { display: block; padding-block: 8px; font-weight: 400; }
+.draft-save-ng { margin: 6px 0; }
+.draft-save-ok { font-size: 12px; margin: 4px 0; }
 .retire-flag { margin-top: 4px; }
 .retire-text { display: block; max-width: 14em; white-space: normal; line-height: 1.4; margin-top: 2px; }
 .years-alert { border: 2px solid var(--danger); background: var(--error-bg); border-radius: 8px; padding: 10px 14px; margin: 8px 0 12px; font-size: 13px; line-height: 1.7; }

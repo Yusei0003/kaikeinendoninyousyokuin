@@ -1546,7 +1546,7 @@
       if (base.retireType) { recommend = false; reasons.push(`退職登録済み（${RETIRE_LABEL[base.retireType] || base.retireType}）`); }
       const rst = staffOf(data, staffId) || {};
       if (!base.retireType && parseISO(base.end) && base.end < fiscalYearEnd(fy)) { recommend = false; reasons.push(`任期が${toWarekiShort(base.end)}で終了（年度途中で退職）`); }
-      if (parseISO(rst.retireDate) && rst.retireDate <= fiscalYearEnd(fy)) { recommend = false; reasons.push(`人事システムの退職日 ${toWarekiShort(rst.retireDate)}`); }
+      if (isRetiredStaff(rst) && parseISO(rst.retireDate) && rst.retireDate <= fiscalYearEnd(fy)) { recommend = false; reasons.push(`人事システムの退職日 ${toWarekiShort(rst.retireDate)}`); }
       // 再度の任用は、人事評価の結果に基づく可否と本人の希望による（市マニュアル第Ⅷ章2・申送事項）
       if (ev && ev.retiredMark) { recommend = false; reasons.push('人事評価の一覧で「退職」'); }
       const reviewReason = ev && ev.wish === 'yes' && (ev.retiredMark || ev.retireIntent)
@@ -3112,7 +3112,7 @@
     const w = (iso) => toWarekiShort(iso);
     const no = (code, reason) => ({ ok: false, code, reason });
     if (appt.status === 'canceled') return no('canceled', '任用を取り消し');
-    if (parseISO(st.retireDate) && st.retireDate < asOf) return no('retired', `退職済み（人事システムの退職日 ${w(st.retireDate)}）`);
+    if (isRetiredStaff(st) && parseISO(st.retireDate) && st.retireDate < asOf) return no('retired', `退職済み（人事システムの退職日 ${w(st.retireDate)}）`);
     if (appt.retireType && parseISO(appt.retireDate) && appt.retireDate < asOf) return no('retired', `退職済み（退職日 ${w(appt.retireDate)}）`);
     if (parseISO(appt.end) && appt.end < asOf) return no('ended', `退職済み（任期が ${w(appt.end)} で終了）`);
     if (parseISO(appt.start) && appt.start > asOf) return no('notStarted', `採用前（任用の開始 ${w(appt.start)}）`);
@@ -3121,7 +3121,7 @@
     if (periods.length && !periods.some((p) => p.start <= asOf && (!p.end || p.end >= asOf))) {
       return no('jinjiOut', '人事システムの在職期間に入っていない（退職済み・採用前の可能性）');
     }
-    const planned = [st.retireDate, appt.retireType ? appt.retireDate : ''].filter((d) => parseISO(d) && d >= asOf).sort()[0] || '';
+    const planned = [isRetiredStaff(st) ? st.retireDate : '', appt.retireType ? appt.retireDate : ''].filter((d) => parseISO(d) && d >= asOf).sort()[0] || '';
     return { ok: true, code: 'active', reason: '', retirePlanned: planned };
   }
   /**
@@ -3194,7 +3194,13 @@
   /** 任用が1件もない職員（取消を除く）。退職日がある人は除く（過年度の任用がある人・退職者を「未登録」と誤って数えない） */
   function unregisteredStaff(data) {
     const has = new Set((data.appointments || []).filter((a) => a.status !== 'canceled').map((a) => a.staffId));
-    return (data.staff || []).filter((s) => !s.retireDate && !has.has(s.id));
+    return (data.staff || []).filter((s) => !isRetiredStaff(s) && !has.has(s.id));
+  }
+  /** 退職済みか。本人の過去の退職歴として確認した組合せだけを除外する */
+  function isRetiredStaff(s) {
+    const c = s && s.rehireConfirmed;
+    return !!(s && s.retireDate) && !(c && s.hireDate && s.retireDate < s.hireDate &&
+      c.hireDate === s.hireDate && c.retireDate === s.retireDate);
   }
   function hireDraftKey(staffId, fy) { return `${staffId}:${Number(fy)}`; }
   /** 下書きにしない項目（職員はキーで決まる・検索欄・取消フラグ） */
@@ -3214,7 +3220,7 @@
     if (!draft || !draft.staffId || !draft.values || !(Number(draft.fy) > 0)) return { ok: false, code: 'invalid' };
     const st = staffOf(data, draft.staffId);
     if (!st) return { ok: false, code: 'staffGone' };
-    if (st.retireDate) return { ok: false, code: 'retired' };
+    if (isRetiredStaff(st)) return { ok: false, code: 'retired' };
     const reg = (data.appointments || []).some((a) => a.staffId === draft.staffId && a.status !== 'canceled' && a.start && fiscalYearOf(a.start) === Number(draft.fy));
     if (reg) return { ok: false, code: 'registered' };
     return { ok: true, code: 'ok' };
@@ -3265,7 +3271,7 @@
       if (!fyOnly || inFy.has(s.id) || resume.has(s.id)) shown.push(s);
       else hidden.push(s);
     }
-    return { shown, hidden, hiddenRetired: hidden.filter((s) => s.retireDate).length, hiddenOtherFy: hidden.filter((s) => !s.retireDate).length };
+    return { shown, hidden, hiddenRetired: hidden.filter(isRetiredStaff).length, hiddenOtherFy: hidden.filter((s) => !isRetiredStaff(s)).length };
   }
   function rosterMissingList(data, asOf) {
     const out = [];
@@ -3928,7 +3934,7 @@
   const api = {
     APPOINT_TYPE_LABEL, APPOINT_TYPE_SHORT, RECRUIT_LABEL, PAY_TYPE_LABEL, EXAM_METHOD_LABEL,
     BOSHU_HEADERS, BOSHU_DEFAULT_REQUIREMENT, boshuRows, boshuAssignCodes, buildBoshuXlsx, boshuCode, boshuDeptLabel, boshuKubunLabel, boshuDefaultRemark, toZenkaku,
-    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, parseShokaiReply, planShokaiReplies, shokaiReplyDecision, countShokaiChoices, applyShokaiReplies, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, homeWorkCounts, unregisteredStaff, hireDraftKey, makeHireDraft, hireDraftStatus, pruneHireDrafts, hireResumeTargets, staffSearch, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
+    isIntentTarget, INTENT_KUBUN, SHOKAI_HEADERS, shokaiTargets, shokaiRow, buildShokaiFiles, parseShokaiReply, planShokaiReplies, shokaiReplyDecision, countShokaiChoices, applyShokaiReplies, buildXlsx, setCycleYear, inServiceAt, defaultAsOf, rosterAbsent, rosterLooksFull, applyRosterPresence, rosterMissingList, homeWorkCounts, unregisteredStaff, isRetiredStaff, hireDraftKey, makeHireDraft, hireDraftStatus, pruneHireDrafts, hireResumeTargets, staffSearch, SHUTOKU_ITEMS, isNewHire, shutokuStatus, shutokuExplain, setShutoku, newHireShutokuList, findStaffForApplicant, hireDefaults, hireDraftFromApplicant, newHireDraft, hireDefaultsFromStaff, zipFiles, crc32, warekiFullWidth, safeFileName, isoToSerial, RESULT_LABEL, RECOMMEND_LABEL, WISH_LABEL, STATUS_LABEL, DEFAULT_SETTINGS, IMPORT_SCHEMAS, KUBUN_LABEL,
     toISO, parseISO, diffDays, addDaysISO, addMonthsISO, fiscalYearOf, fiscalYearStart, fiscalYearEnd,
     warekiYear, fyLabel, formatDateJa, uid,
     emptyData, normalizeData,

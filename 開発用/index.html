@@ -418,7 +418,7 @@
         </label>
         <label>ファイル<input type="file" id="import-file" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
         <label>シート<select id="import-sheet"></select></label>
-        <label class="checkbox-label"><input type="checkbox" id="import-create-staff" checked> 台帳にない職員は自動で追加する（任用・評価の取込時。任用一覧は常に追加）</label>
+        <label class="checkbox-label"><input type="checkbox" id="import-create-staff" checked> <span class="create-staff-text">台帳にない職員は自動で追加する</span></label>
       </form>
       <div class="import-pastebox">
         <label for="import-text"><strong>テキストを貼り付けて取り込む</strong>（人事システムの画面で全体を選んでコピー → ここをクリックして Ctrl＋V。貼り付けると自動で読み込みます）</label>
@@ -451,6 +451,7 @@
       <h2>バックアップ</h2>
       <p class="hint">データはこのブラウザの中だけに保存されています。ブラウザの閲覧データを削除したり端末を入れ替えたりすると消えるため、<strong>定期的にバックアップファイルを共有フォルダ等に保存</strong>してください。保存先フォルダを一度選んでおけば、画面右上の「💾 バックアップ」（またはCtrl＋S）を押すだけでそのフォルダに保存されます。別の端末や後任者へは、このファイルを「復元」すればそのまま引き継げます。</p>
       <p id="backup-status" class="muted"></p>
+      <p id="draft-backup-note" class="draft-backup-note muted"></p>
       <div id="backup-folder"></div>
       <div class="row-actions">
         <button class="btn-primary" id="btn-backup">バックアップを保存（Ctrl＋S）</button>

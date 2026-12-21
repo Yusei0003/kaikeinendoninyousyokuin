@@ -1885,3 +1885,31 @@ test('同じ希望で備考が異なるときは採用したファイルだけ�
   assert.equal(ev.wishHistory.at(-1).note,'異動希望');
   assert.equal(ev.wishSource.file,'訂正版');
 });
+
+test('以前の退職歴を本人について確認したときだけ、再採用後の任用登録・下書きを許可する', () => {
+  const d = baseData(), s = d.staff[0];
+  Object.assign(s, {hireDate:'2026-04-01',retireDate:'2025-03-31'});
+  const draft = C.makeHireDraft(s.id,{start:s.hireDate,dept:''},2026,'2026-04-01T00:00:00Z');
+  assert.equal(C.unregisteredStaff(d).length,0);
+  assert.equal(C.hireDraftStatus(d,draft).code,'retired');
+  s.rehireConfirmed = {hireDate:s.hireDate,retireDate:s.retireDate};
+  assert.deepEqual(C.unregisteredStaff(d),[s]);
+  assert(C.hireDraftStatus(d,draft).ok);
+  s.retireDate='2025-03-30';
+  assert(C.isRetiredStaff(s));
+  assert.equal(C.hireDraftStatus(d,draft).code,'retired');
+});
+
+test('再採用前の退職日は在職・翌年度の任用からの除外に使わず、今回の退職を優先する', () => {
+  const d=baseData(), s=d.staff[0], a=appt({payType:'monthly'});
+  d.appointments.push(a);
+  Object.assign(s,{hireDate:a.start,retireDate:'2025-03-31'});
+  s.rehireConfirmed={hireDate:s.hireDate,retireDate:s.retireDate};
+  assert(C.inServiceAt(d,a,'2026-12-21').ok);
+  assert(!C.buildNextYearPlan(d,2026,d.settings)[0].reasons.some(r=>r.includes('人事システムの退職日')));
+  a.retireType='resign';a.retireDate='2026-10-01';
+  assert.equal(C.inServiceAt(d,a,'2026-12-21').code,'retired');
+  s.retireDate='2026-10-02';
+  assert(C.isRetiredStaff(s));
+  assert(C.buildNextYearPlan(d,2026,d.settings)[0].reasons.some(r=>r.includes('人事システムの退職日')));
+});
