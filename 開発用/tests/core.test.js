@@ -1839,3 +1839,49 @@ test('空欄の別ファイルの備考は記入のある回答に混ぜない',
   assert.equal(d.evaluations[0].wishNote, '確認済み');
   assert.equal(d.evaluations[0].wishSource.file, '所属.xlsx');
 });
+
+test('名簿と簡易台帳の照合では、番号・氏名・生年月日の相違と同姓同名を保留する', () => {
+  const d = baseData();
+  const s = d.staff[0];
+  s.birth = '1980-01-01';
+  const match = r => C.matchRosterStaff(d, r);
+  assert.equal(match({number:'１００１',name:'山田花子',birth:s.birth}).staff, s);
+  for (const row of [{...s,number:'9999'}, {...s,name:'試験 職員'}, {...s,birth:'1980-01-02'}]) {
+    const m = match(row);
+    assert(!m.staff && m.conflict && m.candidates.includes(s));
+  }
+  d.staff.push({...s,id:'s2',number:'1002',birth:'1982-01-01'});
+  assert(match({name:s.name}).conflict);
+  assert.equal(match({name:s.name,birth:s.birth}).staff, s);
+  d.staff.push({...s,id:'s3'});
+  assert(match(s).conflict);
+});
+
+test('照合保留の職員に名簿不在の印を付けず、本当に不在の職員だけを抽出する', () => {
+  const d = baseData();
+  d.staff.push({id:'s2',name:'架空 二郎',number:'1002'});
+  d.appointments.push(appt({}),appt({staffId:'s2'}));
+  const missing = C.applyRosterPresence(d, [], '2026-12-21', ['s1']);
+  assert.deepEqual(missing.map(x=>x.staff.id), ['s2']);
+  assert(!d.staff[0].rosterMissing && !d.staff[0].rosterSeenAt);
+});
+
+test('同じ希望で備考が異なるときは採用したファイルだけを反映し、備考だけの変更は選択を待つ', () => {
+  const d = baseData();
+  d.appointments.push(appt({payType:'monthly'}));
+  const file = (name,note) => ({name, records:[{_row:2,number:'1001',name:'山田花子',wish:'yes',note}]});
+  const plan = files => C.planShokaiReplies(d, 2026, files, d.settings, '2026-06-01').entries;
+  const entries = plan([file('A','現所属を希望'),file('B','異動希望')]);
+  assert.equal(C.countShokaiChoices(entries,{}).applied,0);
+  C.applyShokaiReplies(d,2026,entries,{s1:'B#0'});
+  const ev = d.evaluations[0];
+  assert.equal(ev.wishNote,'異動希望');
+  assert.equal(ev.wishSource.file,'B');
+  assert.deepEqual(ev.wishRejected.map(r=>r.note),['現所属を希望']);
+  const update = plan([file('訂正版','異動先確認済')]);
+  assert.equal(C.countShokaiChoices(update,{}).applied,0);
+  C.applyShokaiReplies(d,2026,update,{s1:'reply'});
+  assert.equal(ev.wishNote,'異動先確認済');
+  assert.equal(ev.wishHistory.at(-1).note,'異動希望');
+  assert.equal(ev.wishSource.file,'訂正版');
+});

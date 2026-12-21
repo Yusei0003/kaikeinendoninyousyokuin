@@ -35,7 +35,6 @@
   <div id="hire-pending" class="banner hidden"></div>
   <div id="backup-banner" class="banner hidden"></div>
   <div id="switch-banner" class="switch-banner hidden"></div>
-  <div id="todo-banner" class="todo-banner hidden" aria-live="polite"></div>
 </header>
 
 <nav class="tabs">
@@ -69,6 +68,7 @@
 </nav>
 
 <main>
+  <div id="todo-banner" class="todo-banner hidden" aria-live="polite"></div>
   <!-- ============ ホーム ============ -->
   <section id="panel-home" class="tab-panel">
     <div class="card home-start">
@@ -267,7 +267,8 @@
             <option value="public">公募の対象</option>
             <option value="leave_expected">残らない見込み</option>
             <option value="leave">残らない（退職登録済み）</option>
-            <option value="procs">退職手続きが残っている</option>
+            <option value="procs">退職手続きが残っている（対象年度）</option>
+            <option value="home-procs">退職手続きが残っている（ホームと同じ・年度横断）</option>
             <option value="send">離職票を希望・未送付</option>
             <option value="pending">離職票の希望未確認</option>
             <option value="past">過去の任用（同じ年度に退職・再採用）</option>
@@ -282,7 +283,7 @@
         <p>同じ年度に再採用された職員は、以前の退職記録に「過去の任用」と表示します。翌年度の見込み人数は最新の任用で数えます。過去の手続きを編集しても翌年度の任用は変わりません。</p>
       </details>
       <div id="retire-summary" class="mini-stats"></div>
-      <div class="row-actions person-search"><label>退職・残留 <input type="search" id="retire-search" data-person-filter="retire" placeholder="職員番号・氏名・かなで検索"></label><strong role="status"></strong><small class="muted">絞り込んでも集計・Excel出力の範囲は変わりません。</small></div>
+      <div class="row-actions person-search"><label>退職・残留 <input type="search" id="retire-search" data-person-filter="retire" placeholder="職員番号・氏名・かなで検索"></label><strong role="status"></strong><small class="muted" id="retire-scope">絞り込んでも集計・Excel出力の範囲は変わりません。</small></div>
       <div id="retire-table"></div>
     </div>
   </section>

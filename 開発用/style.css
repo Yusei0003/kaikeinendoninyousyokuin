@@ -922,3 +922,15 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .todo-need { color: #b45309; font-weight: 700; }
 .todo-more { margin-top: 8px; }
 @media (max-width: 900px) { .todo-list li { grid-template-columns: 1fr; gap: 4px; } .todo-head { padding-right: 0; } .todo-fold { position: static; float: right; } }
+
+.staff-actions { display:flex; align-items:flex-start; gap:8px; white-space:nowrap; }
+.staff-actions summary { padding:4px 2px; }
+.staff-actions details[open] button { margin-right:4px; }
+#retire-summary[hidden] { display:none; }
+.todo-banner { margin:0 0 12px; padding:8px 12px; }
+.todo-compact .todo-sec + .todo-sec { margin-top:6px; padding-top:6px; }
+.todo-compact .todo-head { font-size:15px; }
+.todo-compact .switch-lead { margin:2px 0; font-size:12px; }
+.todo-compact .todo-list { margin:3px 0; }
+.todo-compact .todo-list li { padding:4px 8px; }
+.todo-compact .todo-more { margin-top:1px; }

@@ -936,6 +936,18 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .todo-more { margin-top: 8px; }
 @media (max-width: 900px) { .todo-list li { grid-template-columns: 1fr; gap: 4px; } .todo-head { padding-right: 0; } .todo-fold { position: static; float: right; } }
 
+.staff-actions { display:flex; align-items:flex-start; gap:8px; white-space:nowrap; }
+.staff-actions summary { padding:4px 2px; }
+.staff-actions details[open] button { margin-right:4px; }
+#retire-summary[hidden] { display:none; }
+.todo-banner { margin:0 0 12px; padding:8px 12px; }
+.todo-compact .todo-sec + .todo-sec { margin-top:6px; padding-top:6px; }
+.todo-compact .todo-head { font-size:15px; }
+.todo-compact .switch-lead { margin:2px 0; font-size:12px; }
+.todo-compact .todo-list { margin:3px 0; }
+.todo-compact .todo-list li { padding:4px 8px; }
+.todo-compact .todo-more { margin-top:1px; }
+
 </style>
 </head>
 <body>
@@ -967,7 +979,6 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
   <div id="hire-pending" class="banner hidden"></div>
   <div id="backup-banner" class="banner hidden"></div>
   <div id="switch-banner" class="switch-banner hidden"></div>
-  <div id="todo-banner" class="todo-banner hidden" aria-live="polite"></div>
 </header>
 
 <nav class="tabs">
@@ -1001,6 +1012,7 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
 </nav>
 
 <main>
+  <div id="todo-banner" class="todo-banner hidden" aria-live="polite"></div>
   <!-- ============ ホーム ============ -->
   <section id="panel-home" class="tab-panel">
     <div class="card home-start">
@@ -1199,7 +1211,8 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
             <option value="public">公募の対象</option>
             <option value="leave_expected">残らない見込み</option>
             <option value="leave">残らない（退職登録済み）</option>
-            <option value="procs">退職手続きが残っている</option>
+            <option value="procs">退職手続きが残っている（対象年度）</option>
+            <option value="home-procs">退職手続きが残っている（ホームと同じ・年度横断）</option>
             <option value="send">離職票を希望・未送付</option>
             <option value="pending">離職票の希望未確認</option>
             <option value="past">過去の任用（同じ年度に退職・再採用）</option>
@@ -1214,7 +1227,7 @@ td[data-person] { font-variant-numeric: tabular-nums; white-space: nowrap; }
         <p>同じ年度に再採用された職員は、以前の退職記録に「過去の任用」と表示します。翌年度の見込み人数は最新の任用で数えます。過去の手続きを編集しても翌年度の任用は変わりません。</p>
       </details>
       <div id="retire-summary" class="mini-stats"></div>
-      <div class="row-actions person-search"><label>退職・残留 <input type="search" id="retire-search" data-person-filter="retire" placeholder="職員番号・氏名・かなで検索"></label><strong role="status"></strong><small class="muted">絞り込んでも集計・Excel出力の範囲は変わりません。</small></div>
+      <div class="row-actions person-search"><label>退職・残留 <input type="search" id="retire-search" data-person-filter="retire" placeholder="職員番号・氏名・かなで検索"></label><strong role="status"></strong><small class="muted" id="retire-scope">絞り込んでも集計・Excel出力の範囲は変わりません。</small></div>
       <div id="retire-table"></div>
     </div>
   </section>
@@ -3986,6 +3999,31 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     if (byName.length && number && searchKey(byName[0].number)) return hold('氏名は一致しますが、職員番号が違います');
     return ok(byName[0] || null);
   }
+  /** 名簿・職員台帳の取込用：番号・氏名・生年月日を照合し、食い違い・曖昧なものは保留にする（台帳を上書きしない） */
+  function matchRosterStaff(data, rec, index = importStaffIndex(data)) {
+    const number = searchKey(rec.number), name = searchKey(rec.name), birth = rec.birth || '';
+    const byNo = (number && index.numbers.get(number)) || [], byName = (name && index.names.get(name)) || [];
+    const candidates = [...new Set([...byNo, ...byName])];
+    const hold = conflict => ({ staff: null, conflict, candidates });
+    const ok = staff => ({ staff, conflict: '', candidates });
+    const birthDiff = st => !!(birth && st.birth && st.birth !== birth);
+    if (byNo.length > 1) return hold('同じ職員番号が台帳に複数あります');
+    if (byNo.length) {
+      if (name && !byName.includes(byNo[0])) return hold('職員番号は一致しますが、氏名が違います');
+      if (birthDiff(byNo[0])) return hold('職員番号と氏名は一致しますが、生年月日が違います');
+      return ok(byNo[0]);
+    }
+    if (!name) return hold('氏名がなく、台帳の職員を特定できません');
+    if (!byName.length) return ok(null);
+    if (byName.length > 1) {
+      const hits = birth ? byName.filter(st => st.birth === birth) : [];
+      if (hits.length === 1 && !(number && searchKey(hits[0].number))) return ok(hits[0]);
+      return hold('同姓同名の職員が台帳に複数いるため、特定できません');
+    }
+    if (number && searchKey(byName[0].number)) return hold('氏名は一致しますが、職員番号が違います');
+    if (birthDiff(byName[0])) return hold('氏名は一致しますが、生年月日が違います（同姓同名の別人の可能性）');
+    return ok(byName[0]);
+  }
 
   /** 名簿で職員を探す：職員番号 → 氏名と生年月日 → 氏名（1人に決まる場合） */
   function findStaffForMeibo(data, rec) {
@@ -4605,9 +4643,11 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return hit >= Math.max(1, Math.ceil(active.size / 2));
   }
   /** 全員分の名簿を取り込んだ結果を記録（名簿にいない在職中の職員に rosterMissing を付け、載っていた職員からは外す） */
-  function applyRosterPresence(data, presentIds, todayISO) {
+  function applyRosterPresence(data, presentIds, todayISO, heldIds = []) {
     const present = new Set(presentIds);
-    const absent = rosterAbsent(data, presentIds, todayISO);
+    // 照合を保留した行の候補者は、名簿に載っているかどうか分からないため「名簿にいない」にしない
+    const held = new Set(heldIds);
+    const absent = rosterAbsent(data, presentIds, todayISO).filter((x) => !held.has(x.staff.id));
     for (const id of present) { const st = staffOf(data, id); if (st) { st.rosterSeenAt = todayISO; delete st.rosterMissing; } }
     for (const { staff } of absent) {
       if (!staff.id) continue;
@@ -4927,15 +4967,18 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       const appt = e.staffId ? fyAppts.find((a) => a.staffId === e.staffId) : null;
       const ev = e.staffId ? evaluationFor(data, e.staffId, fy) : null;
       const current = (ev && ev.wish) || '';
-      const out = { ...e, appt, current, wish: values.length === 1 ? values[0] : '', values, note: notes.join('／'), file: (filled[0] || e.answers[0]).file };
+      const currentNote = (ev && ev.wish && ev.wishNote) || '';
+      const out = { ...e, appt, current, currentNote, wish: values.length === 1 ? values[0] : '', values, note: notes.join('／'), file: (filled[0] || e.answers[0]).file };
+      // 有無は同じでもファイルごとに備考が違う：どのファイルの備考を採るか選べるようにする
+      out.noteConflict = values.length === 1 && new Set(filled.map(shokaiNoteOf)).size > 1;
       if (appt && !out.dept) out.dept = appt.dept;
       if (appt) out.dept = appt.dept || out.dept;
       if (!e.staffId) out.status = 'notFound';
       else if (!appt || !isIntentTarget(appt)) out.status = 'noAppt';
-      else if (values.length > 1) out.status = 'conflict';
+      else if (values.length > 1 || out.noteConflict) out.status = 'conflict';
       else if (!values.length) out.status = e.answers.some((x) => x.unreadable) ? 'unreadable' : 'blank';
       else if (!current) out.status = 'apply';
-      else if (current === out.wish) out.status = 'same';
+      else if (current === out.wish) out.status = filled.every((x) => shokaiNoteOf(x) === currentNote.trim()) ? 'same' : 'noteDiffers';
       else out.status = 'differs';
       out.retireWord = /退職|辞職|辞退|やめ|辞め/.test(out.note);
       entries.push(out);
@@ -4950,21 +4993,43 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
    * 戻り値：取り込まないときは null。取り込むときは { wish, file, note, answer（採った回答）, rejected（採らなかった記入のある回答） }
    */
   function shokaiReplyDecision(e, ch) {
-    if (e.status === 'apply' || (e.status === 'differs' && ch !== 'keep')) return { wish: e.wish, file: e.file, note: e.note || '', answer: null, rejected: [] };
-    if (e.status !== 'conflict' || !ch) return null;
     const filled = e.answers.filter((x) => x.wish);
-    const pick = ch === 'yes' || ch === 'no' ? filled.find((x) => x.wish === ch) : filled.find((x) => x.id === ch);
-    if (!pick) return null;
-    return { wish: pick.wish, file: pick.file, note: pick.note || '', answer: pick, rejected: filled.filter((x) => x !== pick) };
+    if (e.status === 'conflict') {
+      if (!ch || (e.noteConflict && (ch === 'yes' || ch === 'no'))) return null;
+      const pick = ch === 'yes' || ch === 'no' ? filled.find((x) => x.wish === ch) : filled.find((x) => x.id === ch);
+      if (!pick) return null;
+      return { wish: pick.wish, file: pick.file, note: pick.note || '', answer: pick, rejected: filled.filter((x) => x !== pick) };
+    }
+    if (!['apply', 'differs', 'noteDiffers'].includes(e.status)) return null;
+    // apply・differs は既定で回答を採る。noteDiffers（有無は登録済みと同じで備考だけ違う）は選んだときだけ更新する
+    if (ch === 'keep' && e.status !== 'apply') return null;
+    if (e.status === 'noteDiffers' && ch !== 'reply') return null;
+    return { wish: e.wish, file: e.file, note: filled[0]?.note || '', answer: filled[0], rejected: [] };
   }
+  function shokaiNoteOf(x) { return String((x && x.note) || '').trim(); }
   /** 選んでいる内容で取り込む人数（取り込む・うち有・うち無・選ばず取り込まない） */
   function countShokaiChoices(entries, choices) {
     const out = { applied: 0, yes: 0, no: 0, skipped: 0 };
     for (const e of entries) {
       const d = shokaiReplyDecision(e, (choices || {})[e.staffId]);
-      if (d) { out.applied += 1; out[d.wish] += 1; } else if (['differs', 'conflict'].includes(e.status)) out.skipped += 1;
+      if (d) { out.applied += 1; out[d.wish] += 1; } else if (['differs', 'noteDiffers', 'conflict'].includes(e.status)) out.skipped += 1;
     }
     return out;
+  }
+  /** 本人の希望の備考・出典を置き換える前の内容を、履歴（wishHistory）に足した新しい配列を返す */
+  function wishHistoryWith(ev, at, reason) {
+    const prev = (ev && ev.wishHistory) || [];
+    if (!ev || (!ev.wish && !ev.wishNote && !ev.wishSource)) return prev;
+    return [...prev, { wish: ev.wish || '', note: ev.wishNote || '', source: ev.wishSource || null, at, reason }];
+  }
+  /** 本人の希望をどこから入れたか（画面とExcelで同じ書き方にする） */
+  function wishSourceLabel(ev) {
+    const src = ev && ev.wish && ev.wishSource;
+    if (!src || !src.via) return '';
+    const day = toWarekiShort(String(src.at || '').slice(0, 10));
+    if (src.via === '照会の回答') return `照会の回答（${day}取込${src.file ? `・${src.file}${src.row ? ` ${src.row}行目` : ''}` : ''}）`;
+    if (src.via === '手入力') return `手入力（${day}）${ev.wishNote && src.noteFrom ? `・備考は${src.noteFrom}から引継ぎ` : ''}`;
+    return `${src.via}（${day}取込）`;
   }
   /**
    * 回答を取り込む。choices[staffId] は shokaiReplyDecision と同じ（conflict は選ばなければ取り込まない）
@@ -4980,13 +5045,15 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     }
     for (const e of entries) {
       const d = shokaiReplyDecision(e, (choices || {})[e.staffId]);
-      if (!d) { if (['differs', 'conflict'].includes(e.status)) out.skipped += 1; continue; }
+      if (!d) { if (['differs', 'noteDiffers', 'conflict'].includes(e.status)) out.skipped += 1; continue; }
       let ev = byStaff.get(e.staffId);
       if (!ev) {
         ev = { id: uid('ev'), staffId: e.staffId, fiscalYear: fy, items: {}, overall: '', recommend: '', wish: '', evaluator: '', evaluatedAt: '', comment: '' };
         data.evaluations.push(ev);
         byStaff.set(e.staffId, ev);
       }
+      // 前の備考・出典は履歴に残す（新しい配列にする）
+      if (ev.wish || ev.wishNote) ev.wishHistory = wishHistoryWith(ev, at, e.status === 'noteDiffers' ? '照会の回答で備考を更新' : '照会の回答で更新');
       ev.wish = d.wish;
       ev.wishSource = { via: '照会の回答', file: d.file, at, before: e.current || '' };
       if (d.answer) ev.wishSource.row = d.answer.row;
@@ -5367,7 +5434,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     hasSalaryRef, salaryRefLabel, parseSalaryTable, salaryTableSummary, salaryVersionAt, salaryAsOf, salaryAmount, matchSalary, planSalaryRevision, applySalaryRevision,
     CARRY_FIELDS, AUTO_FIELDS, previousAppointment, carryOverAppointment, appointmentAutoValues, fillAutoValues,
     HYOKA_COLUMNS, systemCycleYear, parseWish, parseRetireIntent, parseHyokaIchiran,
-    parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, importStaffIndex, matchImportStaff, hasAppointmentOn,
+    parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, importStaffIndex, matchImportStaff, matchRosterStaff, wishHistoryWith, wishSourceLabel, hasAppointmentOn,
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
     evaluationFor, hasGrades, clearEvaluationGrades, suggestOverall, missingEvaluations, buildNextYearPlan, reappointCheckKey, reappointSelection,
@@ -5481,6 +5548,18 @@ function lockTab() {
   });
 }
 let dataSaved = true; // 直前のブラウザへの保存が成功したか（失敗中は、画面上の登録を根拠に下書きを消さない）
+// 削除は関連する記録も含めて書き込みが成功してから確定する。
+function commitRemoval(candidate, label) {
+  if (writeStore(candidate) !== 'ok') {
+    alert(`${label}を削除できませんでした。${saveFailText()}元の記録は残っています。`);
+    return false;
+  }
+  DATA = candidate;
+  dataSaved = true;
+  renderAll();
+  showToast(`${label}を削除しました。`);
+  return true;
+}
 /** ブラウザへ保存する。quiet：失敗のお知らせ（alert）を出さない（呼び出し側が画面の中で知らせ、追加を取り消すとき） */
 function saveData(opts) {
   const quiet = !!(opts && opts.quiet === true);
@@ -5760,7 +5839,7 @@ function enableSort(box, key, opts = {}) {
     tbody.appendChild(frag);
   };
   ths.forEach((th, i) => {
-    if (!th.textContent.trim()) return; // 操作ボタンの列は並べ替えない
+    if (!th.textContent.trim() || th.textContent.trim() === '操作') return; // 操作ボタンの列は並べ替えない
     th.classList.add('sortable');
     th.title = '押すと昇順、もう一度押すと降順、もう一度押すと元の並びに戻ります';
     th.onclick = (e) => {
@@ -5853,6 +5932,7 @@ let inlineFlow = false; // 取り込んだら ②任用の登録 に進む取込
 function openModal(title, bodyHtml, { wide } = {}) {
   // 入力中の画面（新規採用の②）から別の画面に移るときは、入力を下書きに残してから移る
   if (modalGuard) { try { modalGuard.autosave(); } catch (e) { /* 下書きが残せなくても画面は移る */ } modalGuard = null; }
+  if (importRoot) importState = null;
   importRoot = null;
   document.getElementById('modal').scrollTop = 0;
   inlineFlow = false;
@@ -5870,6 +5950,7 @@ function closeModal(force) {
   modalGuard = null;
   const interrupted = force !== true && document.querySelector('#modal-body .hire-resume-hint') && pendingHires().length;
   if (interrupted) showToast('職員台帳には登録済みです。「任用の登録を再開」または職員台帳の「②任用を登録」から続けられます。');
+  if (importRoot) importState = null;
   importRoot = null;
   document.getElementById('modal').classList.add('hidden');
   document.getElementById('modal-body').innerHTML = '';
@@ -6165,6 +6246,11 @@ function initTabs() {
     if (tab === 'exam' && !examTabShown()) tab = 'home';
     buttons.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`));
+    // 任用一覧と職員台帳は、やり残しが多い日も検索欄から使える配置にする。
+    const banner = document.getElementById('todo-banner');
+    const toolbar = ['appoint', 'staff'].includes(tab) && document.querySelector('#panel-' + tab + ' .card-header-row');
+    if (toolbar) toolbar.after(banner);
+    else document.querySelector('main').prepend(banner);
     saveUi({ tab });
     // 素早い保存の後で古くなっているタブは、開いたときに描き直す
     refreshHeaderIfStale();
@@ -6291,10 +6377,12 @@ function homeAction(act) {
     case 'retire': return openRetirePicker();
     case 'roster-missing': return openRosterMissing();
     case 'retire-procs': {
-      // 画面上部の知らせと同じ人を、退職・残留の「退職手続きが残っている」で開く（対象年度は今の選択のまま）
+      // ホームの件数と同じ対象を年度横断で開く。
       clearSearch('retire');
       const sel = document.getElementById('retire-filter');
-      if (sel.value !== 'procs') { sel.value = 'procs'; openWith('retire', renderRetire); } else tab('retire');
+      sel.value = 'home-procs';
+      openWith('retire', renderRetire);
+      document.getElementById('retire-search').focus();
       return undefined;
     }
     case 'retire-tab': {
@@ -6476,15 +6564,20 @@ function renderSwitchBanner() {
       <span class="switch-basis"><small class="muted">${escapeHtml(x.basis)}</small></span>
       <button class="btn-small" data-switch-done="${escapeHtml(x.key)}">手続き済み</button></li>`).join('')}</ul>`;
   el.querySelectorAll('[data-switch-done]').forEach((b) => (b.onclick = () => {
-    DATA.switchDone = { ...(DATA.switchDone || {}), [b.dataset.switchDone]: todayISO() };
-    saveDataQuick(() => { renderSwitchBanner(); refreshStaleTab(activeTab()); });
+    const old = DATA.switchDone;
+    DATA.switchDone = { ...(old || {}), [b.dataset.switchDone]: todayISO() };
+    if (!saveDataQuick(() => { renderSwitchBanner(); refreshStaleTab(activeTab()); }, { quiet: true })) {
+      DATA.switchDone = old;
+      alert(`保存できませんでした。${saveFailText()}未処理のままです。`);
+      return;
+    }
     showToast('手続き済みにしました。');
   }));
 }
 /* ------------------------------------------------------------
  * やり残しの知らせ（画面上部）：退職者の退職手続き・新規採用者の資格取得手続き
  * ------------------------------------------------------------ */
-const TODO_LIMIT = 5;
+const TODO_LIMIT = 1;
 const todoMore = { retire: false, hire: false };
 function todoBannerLists() {
   const t = todayISO();
@@ -6501,9 +6594,10 @@ function renderTodoBanner() {
   if (!retire.length && !hire.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.classList.remove('hidden');
   const folded = !!loadUi().todoFold;
+  el.classList.toggle('todo-compact', !todoMore.retire && !todoMore.hire);
   const cut = (k, list) => (todoMore[k] ? list : list.slice(0, TODO_LIMIT));
   const more = (k, list) => (list.length > TODO_LIMIT
-    ? `<button type="button" class="btn-small todo-more" data-todo-more="${k}">${todoMore[k] ? '先頭の5人だけ表示' : `ほか${list.length - TODO_LIMIT}人も表示`}</button>` : '');
+    ? `<button type="button" class="btn-small todo-more" data-todo-more="${k}">${todoMore[k] ? '先頭の1人だけ表示' : `全員を見る（ほか${list.length - TODO_LIMIT}人）`}</button>` : '');
   const who = (a) => `<span class="switch-name">${escapeHtml(staffById(a.staffId)?.number || '')} ${nameLink(a.staffId)}<small>${escapeHtml(a.dept || '')}${a.title ? `・${escapeHtml(a.title)}` : ''}</small></span>`;
   const when = (passed, days, passedText, leftText) => (passed ? `<span class="badge st-err">${passedText}</span>`
     : days != null ? `<small>${leftText}まであと<strong>${days}日</strong></small>` : '');
@@ -6545,6 +6639,23 @@ function todoCommit(undo, a, kind, allDone) {
   }
   if (allDone) showToast(`${staffName(a.staffId)}の${kind === 'retire' ? '退職手続き' : '資格取得手続き'}はすべて済みました（${kind === 'retire' ? '「退職・残留」' : '「ホーム・手続き」'}で確認・修正できます）。`);
 }
+// 資格取得のチェックは、旧記録の移行や年度替わりの進捗も一緒に戻せるようにする。
+function saveShutokuCheck(a, item, checked, refresh, advance) {
+  const previous = a.shutoku;
+  const yearEnd = JSON.stringify(DATA.yearEnd || {});
+  const wasSaved = dataSaved;
+  C.setShutoku(DATA, a, item, checked, todayISO());
+  if (advance) advance();
+  if (saveDataQuick(refresh, { quiet: true })) return true;
+  if (previous === undefined) delete a.shutoku;
+  else a.shutoku = previous;
+  DATA.yearEnd = JSON.parse(yearEnd);
+  dataSaved = wasSaved;
+  if (typeof refresh === 'function') refresh();
+  else renderYearEnd();
+  alert(`保存できませんでした。${saveFailText()}チェックは元に戻しました。`);
+  return false;
+}
 function initTodoBanner() {
   const el = document.getElementById('todo-banner');
   el.addEventListener('change', (e) => {
@@ -6560,18 +6671,23 @@ function initTodoBanner() {
     } else if (c.dataset.todoHire) {
       const a = DATA.appointments.find((x) => x.id === c.dataset.todoHire);
       if (!a) return;
-      const had = Object.prototype.hasOwnProperty.call(a, 'shutoku');
-      const prev = a.shutoku ? { ...a.shutoku } : a.shutoku;
-      const ye = JSON.stringify(DATA.yearEnd || {});
-      C.setShutoku(DATA, a, c.dataset.item, c.checked, todayISO());
-      todoCommit(() => { if (had) a.shutoku = prev; else delete a.shutoku; DATA.yearEnd = JSON.parse(ye); }, a, 'hire', C.shutokuStatus(DATA, a, DATA.settings).done);
+      const ok = saveShutokuCheck(a, c.dataset.item, c.checked, () => {
+        renderTodoBanner();
+        refreshStaleTab(activeTab());
+      });
+      if (ok && C.shutokuStatus(DATA, a, DATA.settings).done) showToast(`${staffName(a.staffId)}の資格取得手続きはすべて済みました。`);
     }
   });
   el.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.todoMore) { todoMore[b.dataset.todoMore] = !todoMore[b.dataset.todoMore]; renderTodoBanner(); return; }
-    if (b.hasAttribute('data-todo-fold')) { saveUi({ todoFold: !loadUi().todoFold }); renderTodoBanner(); return; }
+    if (b.hasAttribute('data-todo-fold')) {
+      todoMore.retire = todoMore.hire = false;
+      saveUi({ todoFold: !loadUi().todoFold });
+      renderTodoBanner();
+      return;
+    }
     if (b.dataset.todoRetireOpen) {
       const a = DATA.appointments.find((x) => x.id === b.dataset.todoRetireOpen);
       if (a) openRetireForm(a, { focus: b.dataset.focus || (C.retirementTodo(a) || {}).focus });
@@ -6720,7 +6836,7 @@ function renderStaffBody() {
     if (all) all.onclick = () => { document.getElementById('staff-fy-only').checked = false; renderStaff(); };
   }
   renderTableProgressive(document.getElementById('staff-table'),
-    ['職員番号', '氏名', 'ふりがな', '性別', '生年月日', '採用日', `${C.fyLabel(fy)}の所属・職名`, '働き始め', '勤続', '任用年度数', '直近の評価', ''],
+    ['職員番号', '氏名', '操作', 'ふりがな', '性別', '生年月日', '採用日', `${C.fyLabel(fy)}の所属・職名`, '働き始め', '勤続', '任用年度数', '直近の評価'],
     list.map((s) => {
       const appts = C.appointmentsOfStaff(DATA, s.id).filter((a) => a.status !== 'canceled');
       const cur = appts.find((a) => C.appointmentStatus(a, t) === 'active');
@@ -6730,14 +6846,18 @@ function renderStaffBody() {
       const last = appts[appts.length - 1];
       const sy = last ? C.continuousServiceYears(DATA, last) : null;
       const dash = '<span class="muted">—</span>';
-      return `<tr><td>${escapeHtml(s.number)}</td><td data-sort="${escapeHtml(s.kana || s.name)}">${nameLink(s.id)}</td><td>${escapeHtml(s.kana)}</td>
+      return `<tr><td>${escapeHtml(s.number)}</td><td data-sort="${escapeHtml(s.kana || s.name)}">${nameLink(s.id)}</td>
+        <td><div class="staff-actions"><button type="button" class="btn-small btn-secondary" data-edit="${s.id}">編集</button>${resume.has(s.id) ? `<button class="btn-small btn-primary" data-hire-resume="${s.id}">${resume.get(s.id).draft ? '②任用の登録を再開' : '②任用を登録'}</button>` : ''}
+          <details class="row-more"><summary>その他</summary><button type="button" class="btn-small" data-detail="${s.id}">経歴</button>
+          <button type="button" class="btn-danger" data-del="${s.id}">削除</button></details>
+        </div></td><td>${escapeHtml(s.kana)}</td>
         <td>${GENDER_LABEL[s.gender || ''] || dash}</td><td>${s.birth ? C.toWarekiShort(s.birth) : dash}</td><td>${s.hireDate ? C.toWarekiShort(s.hireDate) : dash}</td>
         <td>${fa ? `${escapeHtml(fa.dept)} ${escapeHtml(fa.title)}` : resume.has(s.id) ? (resume.get(s.id).draft ? '<span class="badge warn">任用の入力途中（下書きあり）</span>' : '<span class="badge warn">任用未登録</span>') : '<span class="muted">—</span>'}</td>
         <td>${(() => { const f = [s.hireDate, appts.length ? appts[0].start : ''].filter((x) => C.parseISO(x)).sort()[0]; return f ? C.toWarekiShort(f) : '<span class="muted">—</span>'; })()}</td>
         <td>${sy == null ? '<span class="muted">—</span>' : sy === 0 ? '初年' : `${sy}年`}</td>
         <td>${fys.size}年度</td>
         <td>${evs[0] ? `${C.fyLabel(Number(evs[0].fiscalYear))}：${escapeHtml(evs[0].overall || '—')}` : '<span class="muted">—</span>'}</td>
-        <td class="actions">${resume.has(s.id) ? `<button class="btn-small btn-primary" data-hire-resume="${s.id}">${resume.get(s.id).draft ? '②任用の登録を再開' : '②任用を登録'}</button>` : ''}<button class="btn-small" data-detail="${s.id}">経歴</button><button class="btn-small" data-edit="${s.id}">編集</button><button class="btn-danger" data-del="${s.id}">削除</button></td></tr>`;
+        </tr>`;
     }),
     { sortKey: 'staff', emptyText: !DATA.staff.length ? '職員が登録されていません。「職員を追加」または「Excel取込」から登録してください。'
       : found.hidden.length ? `${C.fyLabel(fy)}に任用のある職員には該当する人がいません（上の「全員を表示」で、ほかの年度の職員・退職者も探せます）。` : '該当する職員がいません。' },
@@ -6751,14 +6871,18 @@ function renderStaffBody() {
     if (b.dataset.edit) { openStaffForm(staffById(b.dataset.edit)); return; }
     if (b.dataset.detail) { openStaffDetail(b.dataset.detail); return; }
     const s = staffById(b.dataset.del);
-    const n = DATA.appointments.filter((a) => a.staffId === s.id).length + DATA.evaluations.filter((e) => e.staffId === s.id).length;
-    if (!confirm(`${s.name} を削除しますか？${n ? `\n任用・評価の記録${n}件もあわせて削除されます。` : ''}`)) return;
-    DATA.staff = DATA.staff.filter((x) => x.id !== s.id);
-    DATA.appointments = DATA.appointments.filter((a) => a.staffId !== s.id);
-    DATA.evaluations = DATA.evaluations.filter((e) => e.staffId !== s.id);
-    DATA.applicants.forEach((a) => { if (a.staffId === s.id) a.staffId = null; });
-    saveData();
-    showToast('削除しました。');
+    const appts = DATA.appointments.filter(a => a.staffId === s.id);
+    const evalCount = DATA.evaluations.filter(e => e.staffId === s.id).length;
+    const dept = inFy(s.id)?.dept || appts.slice().sort((a,b) => String(b.start || '').localeCompare(String(a.start || '')))[0]?.dept || s.rosterDept || '未登録';
+    const label = `職員番号 ${s.number || '未発番'}　${s.name}`;
+    if (!confirm(`${label}\n所属　${dept}　生年月日　${s.birth || '未登録'}\nこの職員と任用${appts.length}件・評価${evalCount}件を削除しますか？`)) return;
+    commitRemoval({
+      ...DATA,
+      staff: DATA.staff.filter(x => x.id !== s.id),
+      appointments: DATA.appointments.filter(a => a.staffId !== s.id),
+      evaluations: DATA.evaluations.filter(e => e.staffId !== s.id),
+      applicants: DATA.applicants.map(a => a.staffId === s.id ? { ...a, staffId: null } : a),
+    }, label);
   };
 }
 /** 氏名のリンク（押すと経歴を開く） */
@@ -7683,8 +7807,7 @@ function renderAppointmentsBody() {
     else if (d.del) {
       const a = find(d.del);
       if (!confirm(`${staffLabel(a.staffId)}（${a.dept}・${a.title}）の任用（${a.start}〜${a.end}）を削除しますか？\n記録を残す場合は「編集」から取消にしてください。`)) return;
-      DATA.appointments = DATA.appointments.filter((x) => x.id !== a.id);
-      saveData();
+      commitRemoval({ ...DATA, appointments: DATA.appointments.filter(x => x.id !== a.id) }, '任用');
     }
   };
 }
@@ -7803,7 +7926,10 @@ function openEvalForm(staffId, fy) {
       label: '評価一覧の「退職」が誤りだと確認したので、退職の印を解除する（退職登録は変更しません）' }] : []),
     ...itemFields,
     { key: 'overall', label: '総合評価', type: 'select', options: grades, hint: '各項目を選ぶと目安が自動で入ります（変更可）' },
-    { key: 'wish', label: '本人の希望（再度の任用）', type: 'select', options: Object.entries(C.WISH_LABEL) },
+    { key: 'wish', label: '本人の希望（再度の任用）', type: 'select', options: Object.entries(C.WISH_LABEL),
+      hint: C.wishSourceLabel(ev) ? `入力元：${C.wishSourceLabel(ev)}${ev.wishNote ? `／備考：${ev.wishNote}` : ''}（変えると手入力として記録します）` : '' },
+    ...(ev?.wishNote ? [{ key: 'keepWishNote', type: 'checkbox', full: true,
+      label: '希望を変更するとき、前の備考も引き継ぐ（チェックなし、または未回答に戻す場合は履歴にのみ残します）' }] : []),
     { key: 'retireText', label: '退職の意向', placeholder: '空欄・「無」＝なし／「有」や理由＝あり', hint: '入力すると「退職の意向あり」として、翌年度の見込みが「残らない見込み」になります' },
     { key: 'evaluator', label: '評価者' },
     { key: 'evaluatedAt', label: '評価日', type: 'date' },
@@ -7814,9 +7940,12 @@ function openEvalForm(staffId, fy) {
     const ri = C.parseRetireIntent(v.retireText);
     const rec = { staffId, fiscalYear: fy, items, overall: v.overall, wish: v.wish, retireText: ri.text, retireIntent: ri.flag, evaluator: v.evaluator, evaluatedAt: v.evaluatedAt, comment: v.comment };
     if (ev?.retiredMark && v.correctRetiredMark) rec.retiredMark = false;
-    if (ev && rec.wish !== ev.wish) rec.wishSource = { via: '手入力', at: new Date().toISOString() };
+    // 希望を変えたら手入力として記録（照会の回答などの備考は引き継ぐか確かめ、引き継がない備考と前の出典は履歴へ）
+    if (ev && rec.wish !== (ev.wish || '')) Object.assign(rec, manualWishPatch(ev, rec.wish, v.keepWishNote));
+    else if (!ev && rec.wish) rec.wishSource = { via: '手入力', at: new Date().toISOString(), before: '' };
+    const merged = (e) => { const x = { ...e, ...rec }; if (x.wishNote === '') delete x.wishNote; return x; };
     // 成功するまで入力内容を保存中のデータに混ぜない。別の職員の保存でも反映されない。
-    const evaluations = ev ? DATA.evaluations.map(e => e === ev ? { ...e, ...rec } : e)
+    const evaluations = ev ? DATA.evaluations.map(e => e === ev ? merged(e) : e)
       : [...DATA.evaluations, { id: C.uid('ev'), ...rec }];
     if (writeStore({ ...DATA, evaluations }) !== 'ok') {
       return `<p class="error-text" role="alert">評価を保存できませんでした。${escapeHtml(saveFailText())}入力内容はこの画面に残っています。${staleTab ? '' : '空き容量を確認し、もう一度「保存する」を押してください。'}</p>`;
@@ -8142,8 +8271,7 @@ function openShutokuCheck(apptId, { flow, back } = {}) {
         <button type="button" class="btn-primary" id="btn-shutoku-close">${back ? '一覧に戻る' : '閉じる'}</button>
       </div>`;
     document.querySelectorAll('#modal-body [data-shutoku]').forEach((c) => (c.onchange = () => {
-      C.setShutoku(DATA, a, c.dataset.shutoku, c.checked, todayISO());
-      saveDataQuick(render);
+      saveShutokuCheck(a, c.dataset.shutoku, c.checked, render);
     }));
     document.getElementById('btn-shutoku-close').onclick = () => { closeModal(); if (back) back(); };
     document.getElementById('btn-shutoku-edit').onclick = () => { closeModal(); setTimeout(() => openAppointForm(a, back ? { onSaved: back } : {})); };
@@ -8208,8 +8336,7 @@ function renderShutokuList() {
   filterStaffRows('home');
   box.querySelectorAll('[data-shutoku-appt]').forEach((c) => (c.onchange = () => {
     const a = DATA.appointments.find((x) => x.id === c.dataset.shutokuAppt);
-    C.setShutoku(DATA, a, c.dataset.shutokuItem, c.checked, todayISO());
-    saveDataQuick(renderShutokuList); // 一覧だけすぐ描き直す（ホームの件数などは操作が落ち着いてから）
+    saveShutokuCheck(a, c.dataset.shutokuItem, c.checked, renderShutokuList);
   }));
   box.querySelectorAll('[data-shutoku-open]').forEach((b) => (b.onclick = () => openShutokuCheck(b.dataset.shutokuOpen)));
 }
@@ -8405,8 +8532,7 @@ function openShutokuMulti(apptIds, { flow } = {}) {
     const body = document.getElementById('modal-body');
     body.querySelectorAll('[data-multi-appt]').forEach((c) => (c.onchange = () => {
       const a = list.find((x) => x.id === c.dataset.multiAppt);
-      C.setShutoku(DATA, a, c.dataset.multiItem, c.checked, todayISO());
-      saveDataQuick(render);
+      saveShutokuCheck(a, c.dataset.multiItem, c.checked, render);
     }));
     body.querySelectorAll('[data-multi-edit]').forEach((b) => (b.onclick = () => {
       closeModal();
@@ -8495,14 +8621,21 @@ function textWorkbook(text) {
 }
 const isTextFile = (name) => /\.(txt|tsv|tab|dat)$/i.test(name || '');
 async function onImportFile() {
-  const file = impEl('import-file').files[0];
+  const input = impEl('import-file');
+  const file = input.files[0];
   if (!file) return;
+  const current = () => input.isConnected && input === impEl('import-file') && input.files[0] === file;
+  importState = null;
+  impEl('import-text').value = '';
+  impEl('import-preview').textContent = '読み込み中…';
   try {
     if (isTextFile(file.name)) {
       const { wb, delimiter } = textWorkbook(C.decodeText(await readBytes(file)));
-      loadImportWorkbook(wb, file.name, delimiter);
+      if (current()) loadImportWorkbook(wb, file.name, delimiter);
     } else {
-      loadImportWorkbook(await readWorkbook(file), file.name, '');
+      const wb = await readWorkbook(file);
+      if (!current()) return;
+      loadImportWorkbook(wb, file.name, '');
       // 照会の回答なら、回答の取込画面にこのファイルを渡して開けるようにする
       if (importState && importState.otherKind === 'shokaiReply') {
         impEl('import-preview').innerHTML = `<p class="error-text">このファイルは「照会の回答（再任用の希望の有無）」のようです。</p>
@@ -8511,6 +8644,7 @@ async function onImportFile() {
       }
     }
   } catch (e) {
+    if (!current()) return;
     importState = null;
     impEl('import-preview').innerHTML = `<p class="error-text">ファイルを読み込めませんでした：${escapeHtml(e.message)}</p>`;
   }
@@ -8552,10 +8686,11 @@ function loadImportWorkbook(wb, fileName, delimiter) {
   }
 }
 function renderImportPreview() {
+  if (importState) importState.previewFy = currentFy();
   renderImportPreviewInner();
   // 新規採用の流れ（①）から開いたときは、取り込んだらそのまま ② へ進む
   const run = importRoot && inlineFlow ? impEl('btn-import-run') : null;
-  if (run) run.textContent = inlineFlow === 'roster' ? '取り込む（任用が未登録の人がいれば ②任用の登録へ）' : '取り込んで ②任用の登録へ';
+  if (run && !run.disabled && !run.textContent.includes('保留')) run.textContent = inlineFlow === 'roster' ? '取り込む（任用が未登録の人がいれば ②任用の登録へ）' : '取り込んで ②任用の登録へ';
 }
 function renderImportPreviewInner() {
   const box = impEl('import-preview');
@@ -8592,7 +8727,7 @@ function renderImportPreviewInner() {
   const blocked = plan.skip.some(x => x.identity) && !plan.add && !plan.update;
   box.innerHTML = `
     <h3>取込内容の確認</h3>
-    ${importMismatchHtml(plan.skip)}
+    ${importMismatchHtml(plan.skip, kind === 'staff')}
     <div class="import-summary">
       <div><strong>見出し行：</strong>${res.headerRow + 1}行目</div>
       <div><strong>対応付けた列</strong><ul>${mapping}</ul></div>
@@ -8602,8 +8737,26 @@ function renderImportPreviewInner() {
     ${tableHtml(['行', ...cols.map((f) => escapeHtml(schema.fields[f][0]))], res.records.slice(0, 50).map((r) =>
       `<tr><td>${r._row}</td>${cols.map((f) => `<td>${escapeHtml(r[f])}</td>`).join('')}</tr>`))}
     ${res.records.length > 50 ? `<p class="muted">先頭50件を表示しています（全${res.records.length}件）。</p>` : ''}
-    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${blocked ? ' disabled' : ''}>${blocked ? '取り込める行がありません' : 'この内容で取り込む'}</button></div>`;
+    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${blocked ? ' disabled' : ''}>${blocked ? '取り込める行がありません' : plan.skip.some(x => x.identity) ? '保留分を除いて取り込む' : 'この内容で取り込む'}</button></div>`;
   impEl('btn-import-run').onclick = runImport;
+}
+// 同じ原本の中で番号が重複したら、行順で採用する人を決めない。
+function duplicateRosterNumbers(records) {
+  const seen = new Set(), duplicates = new Set();
+  for (const r of records) {
+    const key = C.searchKey(r.number);
+    if (!key) continue;
+    if (seen.has(key)) duplicates.add(key);
+    seen.add(key);
+  }
+  return duplicates;
+}
+function matchRosterRow(data, row, index, duplicates) {
+  const m = C.matchRosterStaff(data, row, index);
+  if (duplicates.has(C.searchKey(row.number))) {
+    return { staff: null, candidates: m.candidates, conflict: '原本内で職員番号が重複しています。該当行をすべて保留します' };
+  }
+  return m;
 }
 /** 人事システムの職員名簿の取込確認 */
 function renderMeiboPreview(box, ws) {
@@ -8613,41 +8766,58 @@ function renderMeiboPreview(box, ws) {
   if (res.error) { box.innerHTML = `<p class="error-text">${escapeHtml(res.error)}</p>`; return; }
   const plan = planImport('meibo', res.records, true);
   const g = (v) => GENDER_LABEL[v || ''] || '';
+  const index = C.importStaffIndex(DATA);
+  const duplicates = duplicateRosterNumbers(res.records);
+  const nHeld = plan.skip.filter((x) => x.identity).length;
+  const nOk = plan.add + plan.update;
   box.innerHTML = `
     <h3>取込内容の確認（人事システムの職員名簿）</h3>
     ${importState.textDelimiter ? `<p class="muted">テキスト（${importState.textDelimiter === 'tab' ? 'タブ' : 'カンマ'}区切り）から読み込みました：${escapeHtml(importState.fileName)}</p>` : ''}
+    ${importMismatchHtml(plan.skip, true)}
     <div class="import-summary">
-      <div><strong>見出し行：</strong>${res.headerRow + 1}行目／<strong>取込対象：</strong>${res.records.length}人（職員台帳に新規 ${plan.add}人・更新 ${plan.update}人）</div>
+      <div><strong>見出し行：</strong>${res.headerRow + 1}行目／<strong>取込対象：</strong>${res.records.length}人（職員台帳に新規 ${plan.add}人・更新 ${plan.update}人${nHeld ? `・<strong>要確認で保留 ${nHeld}人</strong>` : ''}）</div>
       <div><strong>読み込む項目：</strong>番号・氏名・ﾌﾘｶﾞﾅ・性別（1＝男性、0/2＝女性）・生年月日・採用日・退職日・区分名・職種・所属・職名・係・級・号・在職・郵便番号・住所・電話・携帯・Mail・緊急時連絡先</div>
-      <div class="muted">C列（区分名）が「会計年度任用職員」の行だけを対象にします。PASS・内線等・財務・労務・経歴などの列は読み込みません。既存の職員とは職員番号 → 氏名と生年月日の順で照合し、名簿の値で上書きします。</div>
+      <div class="muted">C列（区分名）が「会計年度任用職員」の行だけを対象にします。PASS・内線等・財務・労務・経歴などの列は読み込みません。既存の職員とは職員番号・氏名・生年月日で照合し、名簿の値で上書きします。番号・氏名・生年月日が食い違う行や同姓同名で特定できない行は、台帳を変えずに保留します。</div>
     </div>
     ${res.excludedCount ? `<p class="muted">C列（区分名）が「会計年度任用職員」ではない行が${res.excludedCount}件あります。これらの行は内容を読まずに除外しました。</p>` : ''}
     ${res.skipped.length ? `<details><summary>取り込まない行（${res.skipped.length}件）</summary><ul>${res.skipped.map((x) => `<li>${x.row}行目：${escapeHtml(x.reason)}</li>`).join('')}</ul></details>` : ''}
     ${tableHtml(['行', '番号', '氏名', 'ﾌﾘｶﾞﾅ', '性別', '生年月日', '採用日', '退職日', '所属', '職名', '在職', '職員台帳'],
       res.records.slice(0, 100).map((r) => {
-        const hit = C.findStaffForMeibo(DATA, r);
-        return `<tr><td>${r._row}</td><td>${escapeHtml(r.number)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.kana)}</td><td>${g(r.gender)}</td>
+        const m = matchRosterRow(DATA, r, index, duplicates);
+        const hit = m.staff;
+        return `<tr class="${m.conflict ? 'row-warning' : ''}"><td>${r._row}</td><td>${escapeHtml(r.number)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.kana)}</td><td>${g(r.gender)}</td>
           <td>${C.toWarekiShort(r.birth)}</td><td>${C.toWarekiShort(r.hireDate)}</td><td>${C.toWarekiShort(r.retireDate)}</td>
           <td>${escapeHtml(r.dept)}${r.section ? `<br><small>${escapeHtml(r.section)}</small>` : ''}</td><td>${escapeHtml(r.title)}</td><td>${escapeHtml(r.inService)}</td>
-          <td>${hit ? `<span class="badge">更新</span> ${escapeHtml(hit.name)}` : '<span class="badge ok">新規</span>'}</td></tr>`;
+          <td>${m.conflict ? `<span class="badge error">要確認</span> <small>${escapeHtml(m.conflict)}</small>` : hit ? `<span class="badge">更新</span> ${escapeHtml(hit.name)}` : '<span class="badge ok">新規</span>'}</td></tr>`;
       }),
       '取り込む職員がいません（C列の区分名が「会計年度任用職員」の行がありません）。')}
     ${res.records.length > 100 ? `<p class="muted">先頭100件を表示しています（全${res.records.length}件）。</p>` : ''}
     ${rosterAbsentHtml(res.records)}
-    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${res.records.length ? '' : ' disabled'}>この内容で取り込む</button></div>`;
+    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${nOk ? '' : ' disabled'}>${!nOk ? '取り込める行がありません' : nHeld ? `保留分を除く${nOk}人を取り込む` : 'この内容で取り込む'}</button></div>`;
   impEl('btn-import-run').onclick = runImport;
 }
 /** 名簿にいない在職中の職員（退職している可能性）：取込前の確認 */
-function rosterPresentIds(records) {
-  return records.map((r) => C.findStaffForMeibo(DATA, r)).filter(Boolean).map((s) => s.id);
+/** 名簿に載っている職員（ids）と、照合を保留した行の候補者（held：在否を判定しない） */
+function rosterPresence(records) {
+  const index = C.importStaffIndex(DATA);
+  const duplicates = duplicateRosterNumbers(records);
+  const ids = [], held = [];
+  for (const r of records) {
+    const m = matchRosterRow(DATA, r, index, duplicates);
+    if (m.conflict) held.push(...m.candidates.map((s) => s.id));
+    else if (m.staff) ids.push(m.staff.id);
+  }
+  return { ids, held };
 }
 function rosterAbsentHtml(records) {
   const t = todayISO();
-  const ids = rosterPresentIds(records);
-  const absent = C.rosterAbsent(DATA, ids, t);
-  const full = C.rosterLooksFull(DATA, ids, t);
+  const { ids, held } = rosterPresence(records);
+  const heldSet = new Set(held);
+  const absent = C.rosterAbsent(DATA, ids, t).filter((x) => !heldSet.has(x.staff.id));
+  const full = C.rosterLooksFull(DATA, ids.concat(held), t);
   return `<div class="roster-absent${absent.length && full ? ' warn' : ''}">
     <label class="checkbox-label"><input type="checkbox" id="import-roster-full"${full ? ' checked' : ''}> この名簿は<strong>会計年度任用職員の全員分</strong>（名簿にいない在職中の職員を「退職の確認」の対象にする）</label>
+    ${held.length ? `<div class="muted">要確認で保留した行の台帳の職員（${heldSet.size}人）は、名簿にいるか判定できないため「名簿にいない職員」にしません。</div>` : ''}
     ${absent.length
     ? `<div><strong>名簿にいない在職中の職員：${absent.length}人</strong>（退職者は名簿から消えるため、退職している可能性があります）<br>${absent.map(({ appt, staff }) => `${escapeHtml(staff.name || '')}<small class="muted">（${escapeHtml(appt.dept || '')}）</small>`).join('、')}</div>
        <div class="muted">取り込んだあと、任用一覧の「名簿にいない職員の確認」で、退職を登録するか、在職中（名簿漏れ）にしてください。${full ? '' : '一部の人だけの名簿のときは、チェックを外して取り込んでください。'}</div>`
@@ -8735,11 +8905,16 @@ function importMismatchText(r, match) {
   const people = match.candidates.map(st => `${st.number || '番号なし'} ${st.name}`).join('、');
   return `原本　${r.number || '番号なし'} ${r.name || '氏名なし'}　／　台帳　${people || '該当なし'}　（${match.conflict}）`;
 }
-function importMismatchHtml(skips) {
+/** 名簿・職員台帳の取込用：生年月日も並べて表示する */
+function rosterMismatchText(r, match) {
+  const who = (x) => `${x.number || '番号なし'} ${x.name || '氏名なし'}${x.birth ? `（${C.toWarekiShort(x.birth)}生）` : ''}`;
+  return `原本　${who(r)}　／　台帳　${match.candidates.map(who).join('、') || '該当なし'}　（${match.conflict}）`;
+}
+function importMismatchHtml(skips, roster = false) {
   const held = skips.filter(x => x.identity);
   if (!held.length) return '';
   return `<div class="years-alert identity-hold" role="alert"><strong>要確認　${held.length}件は取り込みません</strong>
-    <p>職員番号と氏名を照合し、原本または台帳を訂正してから再度取り込んでください。</p>
+    <p>${roster ? '職員番号・氏名・生年月日を照合し、原本または台帳を訂正してから再度取り込んでください。保留した行以外は取り込めます。<br>改姓や職員番号の変更で食い違う場合は、職員台帳で本人であることを確認したうえで台帳の氏名・職員番号を訂正し、もう一度取り込んでください。' : '職員番号と氏名を照合し、原本または台帳を訂正してから再度取り込んでください。'}</p>
     <ul>${held.map(x => `<li>${x.row}行目　${escapeHtml(x.reason)}</li>`).join('')}</ul></div>`;
 }
 function renderHyokaPreview(box, ws) {
@@ -8936,7 +9111,16 @@ function planImport(kind, records, createStaff, apply = false) {
         if (r.retiredMark || r.grade) ev.retiredMark = !!r.retiredMark;
       }
       if (r.period && (r.grade || r.total !== '')) ev.periodGrades = { ...(ev.periodGrades || {}), [r.period]: { grade: r.grade, total: r.total } };
-      if (r.wish) { ev.wish = r.wish; out.wish += 1; }
+      if (r.wish) {
+        // 照会の回答などと違う希望で上書きするときは、前の備考・出典を履歴に移す（照会の回答と誤表示しない）
+        if (r.wish !== ev.wish) {
+          ev.wishHistory = C.wishHistoryWith(ev, at, '人事評価の一覧の取込で変更');
+          ev.wishSource = { via: '人事評価の一覧', at, before: ev.wish || '' };
+          delete ev.wishNote;
+        }
+        ev.wish = r.wish;
+        out.wish += 1;
+      }
       if (r.retireText) { ev.retireIntent = r.retireIntent; ev.retireText = r.retireText; if (r.retireIntent) out.retire += 1; }
       // 会計年度任用年数：システムの年目と違う場合は、選んだほうに合わせる（既定はシステム）。どちらに合わせたかを記録する
       const sysYear = r.years !== '' ? C.systemCycleYear(target, s.id, fy) : null;
@@ -8986,9 +9170,30 @@ function planImport(kind, records, createStaff, apply = false) {
     return out;
   }
   let evalIndex = kind === 'evaluations' ? C.importStaffIndex(target) : null;
+  // 名簿・職員台帳：番号・氏名・生年月日が食い違う行は台帳を上書きせず保留する
+  let rosterIndex = kind === 'meibo' || kind === 'staff' ? C.importStaffIndex(target) : null;
+  const duplicates = rosterIndex && duplicateRosterNumbers(records);
+  const rosterMatch = (r) => {
+    const m = matchRosterRow(target, r, rosterIndex, duplicates);
+    if (m.conflict) out.skip.push({ row: r._row, identity: true, reason: rosterMismatchText(r, m) });
+    m.keys = m.staff ? C.searchKey(m.staff.number) + '\n' + C.searchKey(m.staff.name) : '';
+    return m;
+  };
+  // 追加した職員は索引に足し、番号・氏名が変わったときだけ作り直す（全件の作り直しを毎行しない）
+  const rosterReindex = (m, st) => {
+    if (m.staff) {
+      if (m.keys !== C.searchKey(st.number) + '\n' + C.searchKey(st.name)) rosterIndex = C.importStaffIndex(target);
+      return;
+    }
+    for (const [map, key] of [[rosterIndex.numbers, C.searchKey(st.number)], [rosterIndex.names, C.searchKey(st.name)]]) {
+      if (key) map.set(key, (map.get(key) || []).concat([st]));
+    }
+  };
   for (const r of records) {
     if (kind === 'meibo') {
-      let s = C.findStaffForMeibo(target, r);
+      const m = rosterMatch(r);
+      if (m.conflict) continue;
+      let s = m.staff;
       const fields = {
         number: r.number, name: r.name, kana: r.kana, gender: r.gender, birth: r.birth, hireDate: r.hireDate, retireDate: r.retireDate,
         category: r.category, jobType: r.jobType, rosterDeptCode: r.deptCode, rosterDept: r.dept, rosterTitle: r.title, rosterSection: r.section,
@@ -9000,6 +9205,7 @@ function planImport(kind, records, createStaff, apply = false) {
       vals.rosterImportedAt = new Date().toISOString();
       if (s) { Object.assign(s, vals); out.update += 1; }
       else { s = { id: C.uid('st'), createdAt: new Date().toISOString(), ...vals }; target.staff.push(s); out.add += 1; }
+      rosterReindex(m, s);
       (out.touched = out.touched || []).push(s.id);
       continue;
     }
@@ -9021,12 +9227,14 @@ function planImport(kind, records, createStaff, apply = false) {
       continue;
     }
     if (kind === 'staff') {
-      const s = C.findStaff(target, r.number, r.name);
+      const m = rosterMatch(r);
+      if (m.conflict) continue;
       const vals = {};
       for (const k of ['number', 'name', 'kana', 'gender', 'birth', 'phone', 'address', 'note']) if (r[k]) vals[k] = r[k];
-      let st = s;
+      let st = m.staff;
       if (st) { Object.assign(st, vals); out.update += 1; }
       else { st = { id: C.uid('st'), createdAt: new Date().toISOString(), ...vals }; target.staff.push(st); out.add += 1; }
+      rosterReindex(m, st);
       (out.touched = out.touched || []).push(st.id);
     } else if (kind === 'appointments') {
       const s = ensureStaff(r);
@@ -9058,7 +9266,16 @@ function planImport(kind, records, createStaff, apply = false) {
   }
   return out;
 }
+function invalidateYearPreview() {
+  if (!importState || !importState.result || importState.previewFy === currentFy()) return;
+  importState.result = null;
+  importState.nensuFy = null;
+  importState.yearsChoice = {};
+  impEl('import-preview').innerHTML = '<p class="warn-text" role="alert">対象年度を変更したため、取込内容をもう一度確認してください。</p><button type="button" class="btn-secondary" id="btn-preview-year">現在の年度で再確認</button>';
+  impEl('btn-preview-year').onclick = renderImportPreview;
+}
 function runImport() {
+  invalidateYearPreview();
   if (!importState || !importState.result) return;
   const { kind, result } = importState;
   // 「全員分の名簿」のチェックは、結果を表示すると消えるので先に読む
@@ -9070,7 +9287,8 @@ function runImport() {
     renderImportPreview();
     return;
   }
-  const absent = rosterFull ? C.applyRosterPresence(DATA, rosterPresentIds(result.records), todayISO()) : [];
+  const presence = rosterFull ? rosterPresence(result.records) : null;
+  const absent = rosterFull ? C.applyRosterPresence(DATA, presence.ids, todayISO(), presence.held) : [];
   const box = impEl('import-preview');
   if (!saveData({ quiet: true })) {
     // 保存できなかった：取込の前に戻す。貼り付け・ファイル・確認画面はそのままなので、もう一度押しても1回分だけ取り込む
@@ -9084,7 +9302,7 @@ function runImport() {
   }
   initFiscalYearPicker();
   box.innerHTML = `<p class="success-text">取込が完了しました：新規 ${res.add}件／更新 ${res.update}件／スキップ ${res.skip.length + result.skipped.length}件${res.newStaff ? `／職員を自動追加 ${res.newStaff}人` : ''}</p>`;
-  box.innerHTML += importMismatchHtml(res.skip);
+  box.innerHTML += importMismatchHtml(res.skip, kind === 'meibo' || kind === 'staff');
   if (kind === 'jinjiNinyo') {
     const fy = currentFy();
     const touched = (res.touched || []).map(staffById).filter(Boolean);
@@ -9245,6 +9463,9 @@ function openInlineImport(where) {
       <span class="muted">ほかの種類（年数確認データ・科目など）は「Excel取込」タブから取り込めます。</span>
     </div>
     <div id="import-preview"></div>`, { wide: true });
+  if (importState) {
+    document.querySelector('#panel-import #import-preview').innerHTML = '<p class="warn-text">別の取込画面を開いたため、ファイルを選び直すか、貼り付けた内容を読み込み直してください。</p>';
+  }
   importRoot = document.getElementById('modal-body');
   importState = null;
   inlineFlow = flow;
@@ -9268,10 +9489,30 @@ function openInlineImport(where) {
 /** 貼り付け欄：貼り付けたら自動で読み込む */
 function bindPasteBox() {
   const ta = impEl('import-text');
-  ta.onpaste = () => setTimeout(() => { ta.scrollLeft = 0; ta.scrollTop = 0; onImportPaste(); }, 0);
+  ta.onpaste = () => setTimeout(() => { if (!ta.isConnected || ta !== impEl('import-text') || !ta.value) return; ta.scrollLeft = 0; ta.scrollTop = 0; onImportPaste(); }, 0);
   impEl('btn-import-paste').onclick = onImportPaste;
+  // 読み込んだ後に貼り付け欄をキーボードなどで書き換えたら、前の読込結果では取り込めないようにする（貼り付けは上で読み込み直す）
+  ta.oninput = () => {
+    const file = impEl('import-file');
+    if (!importState && !file.value) return;
+    file.value = '';
+    importState = null;
+    impEl('import-preview').innerHTML = '<p class="warn-text import-stale" role="alert">貼り付け欄が変更されたため、前に読み込んだ内容では取り込めません。直し終えたら「読み込み直す」を押してください。</p>';
+  };
   const clear = impEl('btn-import-clear');
   if (clear) clear.onclick = () => { ta.value = ''; importState = null; impEl('import-preview').innerHTML = ''; ta.focus(); };
+}
+/** 取込の途中の状態（選んだファイル・貼り付け・確認画面）を消す。バックアップの復元で別のデータに置き換えたときに使う（Excel取込タブと取込の画面の両方） */
+function resetImportUi() {
+  importState = null;
+  for (const root of [document.getElementById('panel-import'), importRoot]) {
+    if (!root) continue;
+    const el = (id) => root.querySelector(`#${id}`);
+    if (el('import-file')) el('import-file').value = '';
+    if (el('import-text')) el('import-text').value = '';
+    if (el('import-sheet')) el('import-sheet').innerHTML = '';
+    if (el('import-preview')) el('import-preview').innerHTML = '';
+  }
 }
 function downloadImportTemplate() {
   const kind = impEl('import-kind').value;
@@ -9819,6 +10060,7 @@ function doRestore(file) {
       DATA = d;
       dataSaved = true;
       reappointUnchecked.clear(); // 別のデータの選択は持ち越さない
+      resetImportUi(); // 前のデータで読んだ取込の確認画面から取り込まないようにする
       initFiscalYearPicker();
       renderAll();
       showToast('バックアップから復元しました。');
@@ -9876,10 +10118,28 @@ function eligLabelFor(staffId, fy) {
 /** 本人の希望の欄：希望する＝普通、希望しない＝少し目立たせる、未回答＝目立たせる */
 function wishClass(w) { return w === 'yes' ? 'wish-yes' : w === 'no' ? 'wish-no' : 'wish-empty'; }
 /** 可否・希望を評価レコードに保存（評語は変えない） */
+/**
+ * 本人の希望を手で変えるときの記録。照会の回答などの備考があれば引き継ぐかを確かめ、
+ * 引き継がない備考と前の出典（照会の回答・人事評価の一覧）は履歴（wishHistory）に移す。wishNote が '' なら備考なし
+ */
+function manualWishPatch(ev, wish, keepNote) {
+  const at = new Date().toISOString();
+  const patch = { wish, wishSource: { via: '手入力', at, before: (ev && ev.wish) || '' } };
+  if (!ev) return patch;
+  const src = ev.wishSource;
+  const from = src && src.via && src.via !== '手入力' ? src.via : src && src.noteFrom ? src.noteFrom : '';
+  if (!ev.wishNote && !from) return patch;
+  const keep = !!(wish && ev.wishNote && keepNote);
+  patch.wishHistory = C.wishHistoryWith(ev, at, keep ? '手入力で変更（備考は引継ぎ）' : '手入力で変更');
+  patch.wishNote = keep ? ev.wishNote : '';
+  if (keep) patch.wishSource.noteFrom = from || '前の回答';
+  return patch;
+}
 function upsertIntent(staffId, fy, patch, refresh) {
   const ev = C.evaluationFor(DATA, staffId, fy);
   const i = ev ? DATA.evaluations.indexOf(ev) : DATA.evaluations.length;
   DATA.evaluations[i] = { ...(ev || { id: C.uid('ev'), staffId, fiscalYear: fy, items: {}, overall: '', recommend: '', wish: '', evaluator: '', evaluatedAt: '', comment: '' }), ...patch };
+  if (DATA.evaluations[i].wishNote === '') delete DATA.evaluations[i].wishNote;
   if (!saveDataQuick(refresh, { quiet: true })) {
     if (ev) DATA.evaluations[i] = ev;
     else DATA.evaluations.pop();
@@ -9950,9 +10210,31 @@ function renderIntentBody() {
   );
   const box = document.getElementById('intent-table');
   // 選んだら、その行の見込みと上の人数だけ直す（表全体は描き直さない。数百人の表でもすぐ反映する）
-  const onWish = (s) => {
+  const onWish = (s, keepNote) => {
     const sid = s.dataset.intent;
-    const patch = s.dataset.key === 'wish' ? { wish: s.value, wishSource: { via: '手入力', at: new Date().toISOString() } } : { [s.dataset.key]: s.value };
+    const ev = C.evaluationFor(DATA, sid, fy);
+    if (s.dataset.key === 'wish' && ev?.wishNote && keepNote === undefined) {
+      const next = s.value;
+      s.value = ev.wish || '';
+      openModal('希望を変更するときの備考', `<p>${escapeHtml(staffLabel(sid))}　→　${escapeHtml(C.WISH_LABEL[next] || '未回答')}</p>
+        <p>前の備考「${escapeHtml(ev.wishNote)}」</p>
+        <p>以前の回答と備考は履歴に残ります。${next ? '今回の回答にもこの備考を付けますか？' : '未回答に戻すと現在の備考は空欄になります。'}</p>
+        <div class="row-actions"><button class="btn-primary" data-use-note="no">履歴だけに残す</button>
+          ${next ? '<button class="btn-secondary" data-use-note="yes">備考を引き継ぐ</button>' : ''}
+          <button class="btn-secondary" data-use-note="cancel">変更をやめる</button></div>`);
+      document.querySelectorAll('#modal-body [data-use-note]').forEach(b => b.onclick = () => {
+        const action = b.dataset.useNote;
+        closeModal();
+        if (action !== 'cancel') {
+          s.value = next;
+          onWish(s, action === 'yes');
+        }
+        if (s.isConnected) s.focus();
+      });
+      document.querySelector('#modal-body [data-use-note]').focus();
+      return;
+    }
+    const patch = s.dataset.key === 'wish' ? manualWishPatch(ev, s.value, keepNote) : { [s.dataset.key]: s.value };
     upsertIntent(sid, fy, patch, () => {
       if (filter === 'missing' && patch.wish) {
         // 並べ替え後も表示順を保ち、回答した行の次の入力欄へ移る。
@@ -9969,8 +10251,10 @@ function renderIntentBody() {
       const tr = s.closest('tr');
       const cell = tr && tr.querySelector('.intent-status');
       if (cell && x) cell.innerHTML = statusBadge(x.st);
+      // 手で選び直したので「照会の回答」の表示を「手入力」に置き換える（Excelの出力と同じ内容）
       const ws = tr && tr.querySelector('.wish-source');
-      if (ws) ws.remove(); // 手で選び直したので「照会の回答」の表示は外す
+      const srcHtml = s.dataset.key === 'wish' ? wishSourceHtml(C.evaluationFor(DATA, sid, fy)) : null;
+      if (srcHtml != null) { if (ws) ws.outerHTML = srcHtml; else if (srcHtml) s.insertAdjacentHTML('afterend', srcHtml); }
       intentSummary();
       staleTabs.delete('intent');
     });
@@ -10002,9 +10286,11 @@ function renderIntentBody() {
 /** 本人の希望をどこから入れたか（照会の回答なら、その日付と所属の備考） */
 function wishSourceHtml(ev) {
   const src = ev && ev.wish && ev.wishSource;
-  if (!src || src.via !== '照会の回答') return '';
+  if (!src || !src.via) return '';
+  const note = ev.wishNote ? `<small class="wish-note" title="${escapeHtml(ev.wishNote)}">${src.via === '手入力' && src.noteFrom ? `備考（${escapeHtml(src.noteFrom)}から引継ぎ）` : '備考'}：${escapeHtml(ev.wishNote)}</small>` : '';
+  if (src.via !== '照会の回答') return `<div class="wish-source"><small class="muted">${escapeHtml(C.wishSourceLabel({ ...ev, wishNote: '' }))}</small>${note}</div>`;
   const day = C.toWarekiShort(String(src.at || '').slice(0, 10));
-  return `<div class="wish-source"><small class="muted" title="${escapeHtml(src.file || '')}">照会の回答（${escapeHtml(day)}取込）</small>${src.row ? `<small class="muted">採用：${escapeHtml(src.file)}（${escapeHtml(String(src.row))}行目）</small>` : ''}${ev.wishNote ? `<small class="wish-note" title="${escapeHtml(ev.wishNote)}">備考：${escapeHtml(ev.wishNote)}</small>` : ''}</div>`;
+  return `<div class="wish-source"><small class="muted" title="${escapeHtml(src.file || '')}">照会の回答（${escapeHtml(day)}取込）</small>${src.row ? `<small class="muted">採用：${escapeHtml(src.file)}（${escapeHtml(String(src.row))}行目）</small>` : ''}${note}</div>`;
 }
 /** 人事評価の一覧の会計年度任用年数がシステムと違ったときの記録（どちらに合わせたか） */
 /** 3年周期の年目を選んで直すプルダウン */
@@ -10122,6 +10408,7 @@ const REPLY_STATUS = {
   apply: ['取り込む', 'ok'],
   same: ['登録済みと同じ', ''],
   differs: ['登録済みと違う', 'warn'],
+  noteDiffers: ['希望は同じ・備考が違う', 'warn'],
   conflict: ['ファイルどうしで食い違い', 'error'],
   blank: ['空欄（未記入）', 'warn'],
   unreadable: ['読めない', 'error'],
@@ -10238,7 +10525,7 @@ function openShokaiReplyImport(initialFiles) {
     const asOf = C.defaultAsOf(fy, todayISO());
     plan = C.planShokaiReplies(DATA, fy, loaded.filter((x) => !x.error), DATA.settings, asOf);
     // 確認が必要な行を先に、あとは所属の順
-    const rank = (e) => (['mismatch', 'conflict', 'unreadable', 'notFound', 'differs'].includes(e.status) ? 0 : ['blank'].includes(e.status) ? 2 : ['same', 'noAppt'].includes(e.status) ? 3 : 1);
+    const rank = (e) => (['mismatch', 'conflict', 'unreadable', 'notFound', 'differs', 'noteDiffers'].includes(e.status) ? 0 : ['blank'].includes(e.status) ? 2 : ['same', 'noAppt'].includes(e.status) ? 3 : 1);
     const es = sortByDeptEntries(plan.entries).map((e, i) => [e, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]);
     const cnt = (s) => es.filter((e) => e.status === s).length;
     // 人数は実際の取込と同じ判定で数える（選び直したときも同じ）
@@ -10250,7 +10537,9 @@ function openShokaiReplyImport(initialFiles) {
     const answersHtml = (e) => {
       const d = C.shokaiReplyDecision(e, choices[e.staffId]);
       return e.answers.filter((x) => x.wish).map((x) => {
-        const mark = !d ? '<span class="badge">未選択</span>' : d.answer === x ? '<span class="badge ok">採用</span>' : '<span class="badge">不採用（別に記録）</span>';
+        const mark = !d ? `<span class="badge">${e.status === 'conflict' ? '未選択' : '今のまま（取り込まない）'}</span>`
+            : d.answer === x ? '<span class="badge ok">採用</span>'
+              : d.rejected.includes(x) ? '<span class="badge">不採用（別に記録）</span>' : '<span class="badge">採用と同じ備考</span>';
         return `<li data-reply-answer="${escapeHtml(x.id)}" class="${d && d.answer === x ? 'chosen-file' : ''}">${mark} ${escapeHtml(fileLabel(x))}：${wishWord(x.wish)}${x.note ? `／備考：${escapeHtml(x.note)}` : ''}</li>`;
       }).join('');
     };
@@ -10262,25 +10551,30 @@ function openShokaiReplyImport(initialFiles) {
       return `<tr class="${f.error ? 'row-warning' : ''}"><td>${escapeHtml(f.name)}</td><td>${f.error ? `<span class="error-text">${escapeHtml(f.error)}</span>` : `${f.records.length}人（記入あり ${filled}人・空欄 ${f.records.length - filled}人）`}</td>
         <td><button type="button" class="btn-small" data-reply-remove="${i}">外す</button></td></tr>`;
     });
+    const opt = (val, v, label) => `<option value="${val}"${v === val ? ' selected' : ''}>${label}</option>`;
     const choiceCell = (e) => {
       if (e.status === 'differs') {
-        const v = choices[e.staffId] === 'keep' ? 'keep' : 'reply';
-        return `<select class="reply-choice${v === 'reply' ? ' chosen-file' : ''}" data-reply-choice="${e.staffId}"><option value="reply"${v === 'reply' ? ' selected' : ''}>回答に合わせる（${C.WISH_LABEL[e.wish]}）</option><option value="keep"${v === 'keep' ? ' selected' : ''}>今のまま（${C.WISH_LABEL[e.current]}）</option></select>`;
+        const v = choices[e.staffId] || 'reply';
+        return `<select class="reply-choice${v !== 'keep' ? ' chosen-file' : ''}" data-reply-choice="${e.staffId}">${opt('reply', v, `回答に合わせる（${C.WISH_LABEL[e.wish]}）`)}${opt('keep', v, `今のまま（${C.WISH_LABEL[e.current]}）`)}</select>`;
+      }
+      if (e.status === 'noteDiffers') {
+        const v = choices[e.staffId] || 'keep';
+        return `<select class="reply-choice${v !== 'keep' ? ' chosen-file' : ''}" data-reply-choice="${e.staffId}">${opt('keep', v, `今のまま（備考：${escapeHtml(e.currentNote || 'なし')}）`)}${opt('reply', v, `備考を回答に更新：${escapeHtml(e.note || '（備考なし）')}`)}</select>`;
       }
       if (e.status === 'conflict') {
         const v = choices[e.staffId] || '';
         return `<select class="reply-choice${v ? ' chosen-file' : ''}" data-reply-choice="${e.staffId}"><option value=""${v ? '' : ' selected'}>取り込まない（どのファイルの回答を採るか選んでください）</option>
-          ${e.answers.filter((x) => x.wish).map((x) => `<option value="${escapeHtml(x.id)}"${v === x.id ? ' selected' : ''}>${escapeHtml(fileLabel(x))}の回答：${wishWord(x.wish)}</option>`).join('')}</select>`;
+          ${e.answers.filter((x) => x.wish).map((x) => `<option value="${escapeHtml(x.id)}"${v === x.id ? ' selected' : ''}>${escapeHtml(fileLabel(x))}の回答：${wishWord(x.wish)}${e.noteConflict ? "／" + escapeHtml(x.note || "備考なし") : ""}</option>`).join('')}</select>`;
       }
       return `<span class="badge ${REPLY_STATUS[e.status][1]}">${REPLY_STATUS[e.status][0]}</span>`;
     };
     const reasonOf = (e) => (e.status === 'notFound' ? '職員番号・氏名で職員台帳に見つかりません'
       : e.status === 'noAppt' ? `${C.fyLabel(fy)}のフルタイム・パート（月額）の任用がありません`
         : e.status === 'unreadable' ? `「${escapeHtml(e.answers.map((x) => x.wishRaw).filter(Boolean).join('・'))}」を有・無として読めません`
-          : e.status === 'differs' ? `登録済み：${C.WISH_LABEL[e.current]}${e.current && C.evaluationFor(DATA, e.staffId, fy)?.wishSource ? '（照会の回答）' : ''}` : '');
+          : ['differs', 'noteDiffers'].includes(e.status) ? `登録済み：${C.WISH_LABEL[e.current]}${(() => { const l = C.wishSourceLabel(C.evaluationFor(DATA, e.staffId, fy)); return l ? `（${escapeHtml(l)}）` : ''; })()}${e.currentNote ? `／備考：${escapeHtml(e.currentNote)}` : ''}` : '');
     const reasonHtml = (e) => {
       if (e.status === 'conflict') {
-        return `<div class="reply-reason"><small>採った回答の希望と備考だけを本人の回答に記録します。</small><ul class="reply-answers" data-reply-answers="${e.staffId}">${answersHtml(e)}</ul></div>`;
+        return `<div class="reply-reason"><small>${e.noteConflict ? "希望は同じですが、備考が違います。" : ""}採用するファイルを選ぶまで、この職員は取り込みません。</small><ul class="reply-answers" data-reply-answers="${e.staffId}">${answersHtml(e)}</ul></div>`;
       }
       if (e.status === 'mismatch') {
         const src = e.source;
@@ -10292,7 +10586,7 @@ function openShokaiReplyImport(initialFiles) {
       const r = reasonOf(e);
       return r ? `<div class="reply-reason"><small>${r}</small></div>` : '';
     };
-    const nCheck = cnt('differs') + cnt('conflict') + cnt('unreadable') + cnt('notFound') + cnt('mismatch');
+    const nCheck = cnt('differs') + cnt('noteDiffers') + cnt('conflict') + cnt('unreadable') + cnt('notFound') + cnt('mismatch');
     const nErr = cnt('conflict') + cnt('unreadable') + cnt('notFound') + cnt('mismatch');
     // 同じ名前で中身の違うファイル：差し替えるかを選ぶまで取り込めない
     const replaceHtml = pending.length ? `<div class="reply-replace" id="reply-replace"><p class="warn-text"><strong>同じ名前で中身の違うファイルがあります。</strong>差し替えると、前のファイルの読み取り結果と、そのファイルに回答があった職員について選んだ内容は使いません。</p>
@@ -10315,7 +10609,7 @@ function openShokaiReplyImport(initialFiles) {
         ['まだ回答がない', `${plan.missing.length}人`, plan.missing.length ? 'err' : ''],
       ])}</div>
       ${cnt('mismatch') ? `<p class="warn-text" id="reply-mismatch-note">職員番号と氏名が職員台帳と食い違う、またはどの職員か決まらない回答が ${cnt('mismatch')}件 あります。この回答は取り込みません。原本の記入と台帳の両方を下の表で確かめ、原本を直してから取り込み直してください。</p>` : ''}
-      ${tableHtml(['所属名', '氏名', '回答', '備考（所属の記入）', '取込・確認すること'], es.map((e) => `<tr class="${['mismatch', 'conflict', 'unreadable', 'notFound'].includes(e.status) ? 'row-warning' : e.status === 'differs' ? 'row-years-diff' : ['same', 'noAppt'].includes(e.status) ? 'row-muted' : ''}">
+      ${tableHtml(['所属名', '氏名', '回答', '備考（所属の記入）', '取込・確認すること'], es.map((e) => `<tr class="${['mismatch', 'conflict', 'unreadable', 'notFound'].includes(e.status) ? 'row-warning' : ['differs', 'noteDiffers'].includes(e.status) ? 'row-years-diff' : ['same', 'noAppt'].includes(e.status) ? 'row-muted' : ''}">
         <td>${escapeHtml(e.dept || '')}</td><td>${e.staffId ? nameLink(e.staffId) : escapeHtml(e.name)}<br><small class="muted">${escapeHtml(e.number || staffById(e.staffId)?.number || '')}</small></td>
         <td>${e.status === 'conflict' ? '<span class="badge error">食い違い</span>' : wishBadge(e.status === 'mismatch' ? e.answers[0].wish : e.wish, e.answers.map((x) => x.wishRaw).filter(Boolean)[0])}</td>
         <td>${e.status === 'conflict' ? (e.note ? `${e.retireWord ? '<span class="badge warn">退職の記入</span> ' : ''}<small class="muted">ファイルごとの備考は右の欄</small>` : '')
@@ -10341,11 +10635,9 @@ function openShokaiReplyImport(initialFiles) {
       const id = s.dataset.replyChoice;
       if (s.value) choices[id] = s.value; else delete choices[id];
       const e = byStaff.get(id);
-      s.classList.toggle('chosen-file', e && e.status === 'conflict' ? !!s.value : s.value === 'reply');
-      if (e && e.status === 'conflict') {
-        const ul = preview.querySelector(`[data-reply-answers="${id}"]`);
-        if (ul) ul.innerHTML = answersHtml(e);
-      }
+      s.classList.toggle('chosen-file', !!s.value && s.value !== 'keep');
+      const ul = e && preview.querySelector(`[data-reply-answers="${id}"]`);
+      if (ul) ul.innerHTML = answersHtml(e);
       const c = C.countShokaiChoices(plan.entries, choices);
       preview.querySelectorAll('[data-reply-count]').forEach((el) => { el.textContent = String(c[el.dataset.replyCount]); });
       syncRun(c.applied);
@@ -10409,14 +10701,14 @@ function sortByDeptEntries(entries) {
 function exportIntent() {
   const fy = currentFy();
   const asOf = C.defaultAsOf(fy, todayISO());
-  const rows = [[`${C.formatDateJa(asOf)}時点（退職済み・採用前の職員は含めない）`], ['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '照会の回答の備考', '退職の意向', '翌年度の見込み']];
+  const rows = [[`${C.formatDateJa(asOf)}時点（退職済み・採用前の職員は含めない）`], ['職員番号', '氏名', '所属', '業務内容', '区分', '3年周期', '公募年度', '勤続', '総合評価', '再度の任用の可否', '本人の希望', '希望の入力元', '希望の備考', '退職の意向', '翌年度の見込み']];
   for (const a of sortByDept(C.latestAppointmentsOfFy(DATA, fy).filter((x) => C.isIntentTarget(x) && C.inServiceAt(DATA, x, asOf).ok))) {
     const s = staffById(a.staffId) || {};
     const ev = C.evaluationFor(DATA, a.staffId, fy);
     const pfy = C.publicRecruitFy(DATA, a, DATA.settings);
     const sy = C.continuousServiceYears(DATA, a);
     rows.push([s.number || '', s.name || '', a.dept, a.title, C.KUBUN_LABEL[C.kubunOf(a)], `${C.yearInServiceOf(DATA, a)}年目`, pfy ? `${fyShort(pfy)}.4` : '',
-      sy === 0 ? '初年' : `${sy}年`, ev ? ev.overall || '' : '', C.reappointEligibility(DATA, a, DATA.settings).label, ev && ev.wish ? C.WISH_LABEL[ev.wish] : '未回答', ev && ev.wish && ev.wishNote ? ev.wishNote : '',
+      sy === 0 ? '初年' : `${sy}年`, ev ? ev.overall || '' : '', C.reappointEligibility(DATA, a, DATA.settings).label, ev && ev.wish ? C.WISH_LABEL[ev.wish] : '未回答', C.wishSourceLabel(ev), ev && ev.wish && ev.wishNote ? ev.wishNote : '',
       ev && ev.retireIntent ? `あり${ev.retireText && !/^(有|あり|有り)$/.test(ev.retireText) ? `（${ev.retireText}）` : ''}` : '',
       C.continuationStatus(DATA, a, DATA.settings).label]);
   }
@@ -10841,7 +11133,14 @@ function renderRetireBody() {
   const nextFy = fy + 1;
   document.getElementById('retire-title').textContent = `${fyShort(fy)}年度の職員の退職・残留（${fyShort(nextFy)}年度に残るか）`;
   const filter = document.getElementById('retire-filter').value;
-  const { latest, past } = C.retireAppointmentsOfFy(DATA, fy);
+  const across = filter === 'home-procs';
+  const todoRows = across ? C.retireTodoList(DATA, todayISO()) : [];
+  document.getElementById('retire-summary').hidden = across;
+  document.getElementById('retire-scope').textContent = across
+    ? '上部のお知らせと同じ未処理分です。Excelには検索前の未処理分を出力します。'
+    : '絞り込んでも集計・Excel出力の範囲は変わりません。';
+  if (across) document.getElementById('retire-title').textContent = `退職手続きの残り（年度横断・${todoRows.length}件）`;
+  const { latest, past } = across ? { latest: [], past: [] } : C.retireAppointmentsOfFy(DATA, fy);
   const all = sortByDept(latest).map((a) => ({ a, st: C.continuationStatus(DATA, a, DATA.settings) }));
   // 見込みの人数は職員ごとの最後の任用だけで数える（過去の任用は重ねて数えない）
   const cnt = (code) => all.filter((x) => x.st.code === code).length;
@@ -10870,8 +11169,9 @@ function renderRetireBody() {
       if (!filter || filter === 'past' || (byProc && byRishoku(p))) rows.push({ a: p, past: true });
     }
   }
+  for (const { appt } of todoRows) rows.push({ a: appt, st: C.continuationStatus(DATA, appt, DATA.settings) });
   document.getElementById('retire-table').innerHTML = tableHtml(
-    ['職員番号', '氏名', '所属', '退職', '次の操作', '退職手続き', '離職票', `${fyShort(nextFy)}年度の見込み`, '任期', '業務内容', '区分', '3年周期'],
+    ['職員番号', '氏名', '所属', '退職', '次の操作', '退職手続き', '離職票', across ? '対象年度の一覧' : `${fyShort(nextFy)}年度の見込み`, '任期', '業務内容', '区分', '3年周期'],
     rows.map(({ a, st, past: isPast }) => {
       const progress = C.retirementProgress(a);
       const todo = C.retirementTodo(a);
@@ -10892,13 +11192,21 @@ function renderRetireBody() {
         <td>${a.retireType ? `<span class="badge ${progress.complete ? 'ok' : 'warn'}">${C.retirementProgressText(a)}</span>` : '—'}
           ${remaining.length ? `<div class="retire-todo">未済　${escapeHtml(remaining.join('・'))}</div>` : ''}</td>
         <td>${a.retireType ? progress.status : '—'}</td>
-        <td>${isPast ? '<small class="muted">最新の任用で集計</small>' : statusBadge(st)}</td>
+        <td>${across ? `<button type="button" class="btn-small" data-retire-fy="${C.fiscalYearOf(a.start)}">${C.fyLabel(C.fiscalYearOf(a.start))}の未処理を見る</button>` : isPast ? '<small class="muted">最新の任用で集計</small>' : statusBadge(st)}</td>
         <td>${C.toWarekiShort(a.start)}～${C.toWarekiShort(a.end)}${a.originalEnd ? `<br><small class="muted">当初 ～${C.toWarekiShort(a.originalEnd)}</small>` : ''}</td>
         <td>${escapeHtml(a.title)}</td><td>${C.KUBUN_LABEL[C.kubunOf(a)]}</td><td>${C.yearInServiceOf(DATA, a)}年目</td></tr>`;
     }),
-    all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。`,
+    across ? '未処理の退職手続きはありません。' : all.length ? '該当する職員はいません。' : `${C.fyLabel(fy)}の任用がありません。`,
   );
   document.getElementById('retire-table').onclick = (e) => {
+    const year = e.target.closest('[data-retire-fy]');
+    if (year) {
+      const selector = document.getElementById('global-fy');
+      selector.value = year.dataset.retireFy;
+      document.getElementById('retire-filter').value = 'procs';
+      selector.dispatchEvent(new Event('change'));
+      return;
+    }
     const b = e.target.closest('[data-retire]');
     if (!b) return;
     const a = DATA.appointments.find((x) => x.id === b.dataset.retire);
@@ -11117,6 +11425,15 @@ function exportRetire() {
     rows.push([s.number || '', s.name || '', a.dept, a.title, C.KUBUN_LABEL[C.kubunOf(a)], a.start, a.end, `${C.yearInServiceOf(DATA, a)}年目`, st.label, st.detail,
       a.retireType ? C.RETIRE_LABEL[a.retireType] : '', a.retireDate || '', a.retireType ? C.retirementProgressText(a) : '', a.retireType ? progress.status : '']);
   };
+  if (document.getElementById('retire-filter').value === 'home-procs') {
+    rows[0].push('対象年度');
+    for (const { appt } of C.retireTodoList(DATA, todayISO())) {
+      row(appt, false);
+      rows[rows.length - 1].push(C.fyLabel(C.fiscalYearOf(appt.start)));
+    }
+    writeWorkbook(`未処理の退職手続き_年度横断_${stamp()}.xlsx`, [{name: '未処理の退職手続き', rows}]);
+    return;
+  }
   for (const a of sortByDept(latest)) {
     row(a, false);
     for (const p of pastBy.get(a.staffId) || []) row(p, true);
@@ -11288,9 +11605,7 @@ function renderYearEndBody() {
     const a = DATA.appointments.find((x) => x.staffId === sid && x.start && C.fiscalYearOf(x.start) === (store === 'hire' ? target : fy));
     if (store === 'hire' && a) {
       // 新規採用者の資格取得は任用に記録（「ホーム・手続き」の資格取得手続きと同じ記録）
-      C.setShutoku(DATA, a, C.SHUTOKU_ITEMS[Number(i)], el.checked, todayISO());
-      autoStep(k);
-      saveDataQuick(() => {});
+      saveShutokuCheck(a, C.SHUTOKU_ITEMS[Number(i)], el.checked, 'yearend', () => autoStep(k));
       return;
     }
     if (!rec(k)[store]) rec(k)[store] = {};
@@ -11652,7 +11967,14 @@ function init() {
   initGuide();
   initTodoBanner();
   initFiscalYearPicker();
-  document.getElementById('global-fy').addEventListener('change', (e) => { saveUi({ fy: e.target.value }); renderFyChips(); renderAll(); });
+  document.getElementById('global-fy').addEventListener('change', (e) => {
+    saveUi({ fy: e.target.value });
+    invalidateYearPreview();
+    const filter = document.getElementById('retire-filter');
+    if (filter.value === 'home-procs') filter.value = 'procs';
+    renderFyChips();
+    renderAll();
+  });
   document.getElementById('modal-close').onclick = closeModal;
   // 画面を閉じる・読み込み直すときも、入力中の②を下書きに残す
   window.addEventListener('pagehide', () => { if (modalGuard) { try { modalGuard.autosave(); } catch (e) { /* 残せなくても閉じる */ } } });

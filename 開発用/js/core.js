@@ -2505,6 +2505,31 @@
     if (byName.length && number && searchKey(byName[0].number)) return hold('氏名は一致しますが、職員番号が違います');
     return ok(byName[0] || null);
   }
+  /** 名簿・職員台帳の取込用：番号・氏名・生年月日を照合し、食い違い・曖昧なものは保留にする（台帳を上書きしない） */
+  function matchRosterStaff(data, rec, index = importStaffIndex(data)) {
+    const number = searchKey(rec.number), name = searchKey(rec.name), birth = rec.birth || '';
+    const byNo = (number && index.numbers.get(number)) || [], byName = (name && index.names.get(name)) || [];
+    const candidates = [...new Set([...byNo, ...byName])];
+    const hold = conflict => ({ staff: null, conflict, candidates });
+    const ok = staff => ({ staff, conflict: '', candidates });
+    const birthDiff = st => !!(birth && st.birth && st.birth !== birth);
+    if (byNo.length > 1) return hold('同じ職員番号が台帳に複数あります');
+    if (byNo.length) {
+      if (name && !byName.includes(byNo[0])) return hold('職員番号は一致しますが、氏名が違います');
+      if (birthDiff(byNo[0])) return hold('職員番号と氏名は一致しますが、生年月日が違います');
+      return ok(byNo[0]);
+    }
+    if (!name) return hold('氏名がなく、台帳の職員を特定できません');
+    if (!byName.length) return ok(null);
+    if (byName.length > 1) {
+      const hits = birth ? byName.filter(st => st.birth === birth) : [];
+      if (hits.length === 1 && !(number && searchKey(hits[0].number))) return ok(hits[0]);
+      return hold('同姓同名の職員が台帳に複数いるため、特定できません');
+    }
+    if (number && searchKey(byName[0].number)) return hold('氏名は一致しますが、職員番号が違います');
+    if (birthDiff(byName[0])) return hold('氏名は一致しますが、生年月日が違います（同姓同名の別人の可能性）');
+    return ok(byName[0]);
+  }
 
   /** 名簿で職員を探す：職員番号 → 氏名と生年月日 → 氏名（1人に決まる場合） */
   function findStaffForMeibo(data, rec) {
@@ -3124,9 +3149,11 @@
     return hit >= Math.max(1, Math.ceil(active.size / 2));
   }
   /** 全員分の名簿を取り込んだ結果を記録（名簿にいない在職中の職員に rosterMissing を付け、載っていた職員からは外す） */
-  function applyRosterPresence(data, presentIds, todayISO) {
+  function applyRosterPresence(data, presentIds, todayISO, heldIds = []) {
     const present = new Set(presentIds);
-    const absent = rosterAbsent(data, presentIds, todayISO);
+    // 照合を保留した行の候補者は、名簿に載っているかどうか分からないため「名簿にいない」にしない
+    const held = new Set(heldIds);
+    const absent = rosterAbsent(data, presentIds, todayISO).filter((x) => !held.has(x.staff.id));
     for (const id of present) { const st = staffOf(data, id); if (st) { st.rosterSeenAt = todayISO; delete st.rosterMissing; } }
     for (const { staff } of absent) {
       if (!staff.id) continue;
@@ -3446,15 +3473,18 @@
       const appt = e.staffId ? fyAppts.find((a) => a.staffId === e.staffId) : null;
       const ev = e.staffId ? evaluationFor(data, e.staffId, fy) : null;
       const current = (ev && ev.wish) || '';
-      const out = { ...e, appt, current, wish: values.length === 1 ? values[0] : '', values, note: notes.join('／'), file: (filled[0] || e.answers[0]).file };
+      const currentNote = (ev && ev.wish && ev.wishNote) || '';
+      const out = { ...e, appt, current, currentNote, wish: values.length === 1 ? values[0] : '', values, note: notes.join('／'), file: (filled[0] || e.answers[0]).file };
+      // 有無は同じでもファイルごとに備考が違う：どのファイルの備考を採るか選べるようにする
+      out.noteConflict = values.length === 1 && new Set(filled.map(shokaiNoteOf)).size > 1;
       if (appt && !out.dept) out.dept = appt.dept;
       if (appt) out.dept = appt.dept || out.dept;
       if (!e.staffId) out.status = 'notFound';
       else if (!appt || !isIntentTarget(appt)) out.status = 'noAppt';
-      else if (values.length > 1) out.status = 'conflict';
+      else if (values.length > 1 || out.noteConflict) out.status = 'conflict';
       else if (!values.length) out.status = e.answers.some((x) => x.unreadable) ? 'unreadable' : 'blank';
       else if (!current) out.status = 'apply';
-      else if (current === out.wish) out.status = 'same';
+      else if (current === out.wish) out.status = filled.every((x) => shokaiNoteOf(x) === currentNote.trim()) ? 'same' : 'noteDiffers';
       else out.status = 'differs';
       out.retireWord = /退職|辞職|辞退|やめ|辞め/.test(out.note);
       entries.push(out);
@@ -3469,21 +3499,43 @@
    * 戻り値：取り込まないときは null。取り込むときは { wish, file, note, answer（採った回答）, rejected（採らなかった記入のある回答） }
    */
   function shokaiReplyDecision(e, ch) {
-    if (e.status === 'apply' || (e.status === 'differs' && ch !== 'keep')) return { wish: e.wish, file: e.file, note: e.note || '', answer: null, rejected: [] };
-    if (e.status !== 'conflict' || !ch) return null;
     const filled = e.answers.filter((x) => x.wish);
-    const pick = ch === 'yes' || ch === 'no' ? filled.find((x) => x.wish === ch) : filled.find((x) => x.id === ch);
-    if (!pick) return null;
-    return { wish: pick.wish, file: pick.file, note: pick.note || '', answer: pick, rejected: filled.filter((x) => x !== pick) };
+    if (e.status === 'conflict') {
+      if (!ch || (e.noteConflict && (ch === 'yes' || ch === 'no'))) return null;
+      const pick = ch === 'yes' || ch === 'no' ? filled.find((x) => x.wish === ch) : filled.find((x) => x.id === ch);
+      if (!pick) return null;
+      return { wish: pick.wish, file: pick.file, note: pick.note || '', answer: pick, rejected: filled.filter((x) => x !== pick) };
+    }
+    if (!['apply', 'differs', 'noteDiffers'].includes(e.status)) return null;
+    // apply・differs は既定で回答を採る。noteDiffers（有無は登録済みと同じで備考だけ違う）は選んだときだけ更新する
+    if (ch === 'keep' && e.status !== 'apply') return null;
+    if (e.status === 'noteDiffers' && ch !== 'reply') return null;
+    return { wish: e.wish, file: e.file, note: filled[0]?.note || '', answer: filled[0], rejected: [] };
   }
+  function shokaiNoteOf(x) { return String((x && x.note) || '').trim(); }
   /** 選んでいる内容で取り込む人数（取り込む・うち有・うち無・選ばず取り込まない） */
   function countShokaiChoices(entries, choices) {
     const out = { applied: 0, yes: 0, no: 0, skipped: 0 };
     for (const e of entries) {
       const d = shokaiReplyDecision(e, (choices || {})[e.staffId]);
-      if (d) { out.applied += 1; out[d.wish] += 1; } else if (['differs', 'conflict'].includes(e.status)) out.skipped += 1;
+      if (d) { out.applied += 1; out[d.wish] += 1; } else if (['differs', 'noteDiffers', 'conflict'].includes(e.status)) out.skipped += 1;
     }
     return out;
+  }
+  /** 本人の希望の備考・出典を置き換える前の内容を、履歴（wishHistory）に足した新しい配列を返す */
+  function wishHistoryWith(ev, at, reason) {
+    const prev = (ev && ev.wishHistory) || [];
+    if (!ev || (!ev.wish && !ev.wishNote && !ev.wishSource)) return prev;
+    return [...prev, { wish: ev.wish || '', note: ev.wishNote || '', source: ev.wishSource || null, at, reason }];
+  }
+  /** 本人の希望をどこから入れたか（画面とExcelで同じ書き方にする） */
+  function wishSourceLabel(ev) {
+    const src = ev && ev.wish && ev.wishSource;
+    if (!src || !src.via) return '';
+    const day = toWarekiShort(String(src.at || '').slice(0, 10));
+    if (src.via === '照会の回答') return `照会の回答（${day}取込${src.file ? `・${src.file}${src.row ? ` ${src.row}行目` : ''}` : ''}）`;
+    if (src.via === '手入力') return `手入力（${day}）${ev.wishNote && src.noteFrom ? `・備考は${src.noteFrom}から引継ぎ` : ''}`;
+    return `${src.via}（${day}取込）`;
   }
   /**
    * 回答を取り込む。choices[staffId] は shokaiReplyDecision と同じ（conflict は選ばなければ取り込まない）
@@ -3499,13 +3551,15 @@
     }
     for (const e of entries) {
       const d = shokaiReplyDecision(e, (choices || {})[e.staffId]);
-      if (!d) { if (['differs', 'conflict'].includes(e.status)) out.skipped += 1; continue; }
+      if (!d) { if (['differs', 'noteDiffers', 'conflict'].includes(e.status)) out.skipped += 1; continue; }
       let ev = byStaff.get(e.staffId);
       if (!ev) {
         ev = { id: uid('ev'), staffId: e.staffId, fiscalYear: fy, items: {}, overall: '', recommend: '', wish: '', evaluator: '', evaluatedAt: '', comment: '' };
         data.evaluations.push(ev);
         byStaff.set(e.staffId, ev);
       }
+      // 前の備考・出典は履歴に残す（新しい配列にする）
+      if (ev.wish || ev.wishNote) ev.wishHistory = wishHistoryWith(ev, at, e.status === 'noteDiffers' ? '照会の回答で備考を更新' : '照会の回答で更新');
       ev.wish = d.wish;
       ev.wishSource = { via: '照会の回答', file: d.file, at, before: e.current || '' };
       if (d.answer) ev.wishSource.row = d.answer.row;
@@ -3886,7 +3940,7 @@
     hasSalaryRef, salaryRefLabel, parseSalaryTable, salaryTableSummary, salaryVersionAt, salaryAsOf, salaryAmount, matchSalary, planSalaryRevision, applySalaryRevision,
     CARRY_FIELDS, AUTO_FIELDS, previousAppointment, carryOverAppointment, appointmentAutoValues, fillAutoValues,
     HYOKA_COLUMNS, systemCycleYear, parseWish, parseRetireIntent, parseHyokaIchiran,
-    parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, importStaffIndex, matchImportStaff, hasAppointmentOn,
+    parseMeibo, parseMeiboGender, isMeiboTarget, findStaffForMeibo, importStaffIndex, matchImportStaff, matchRosterStaff, wishHistoryWith, wishSourceLabel, hasAppointmentOn,
     parseJinjiNinyo, parseNensu, employmentChainStart, employmentTimeline, kubunFromText, cycleYearFromStaff,
     appointmentStatus, expiringAppointments,
     evaluationFor, hasGrades, clearEvaluationGrades, suggestOverall, missingEvaluations, buildNextYearPlan, reappointCheckKey, reappointSelection,
