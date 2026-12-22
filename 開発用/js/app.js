@@ -301,7 +301,7 @@ function tableHtml(headers, rowsHtml, emptyText) {
 
 /* ------------------------------------------------------------
  * 表の並べ替え（見出しを押すと昇順 → もう一度で降順 → もう一度で元の並び）
- * 職員台帳・任用一覧・年目・任用意向で使う。並べ方は表ごとに覚え、描き直しても保つ（この端末だけ）。
+ * 職員台帳・任用一覧・年目・任用意向で使う（ほかの表は所属の列だけ。wireDeptSort）。並べ方は表ごとに覚え、描き直しても保つ（この端末だけ）。
  * ------------------------------------------------------------ */
 const SORT_KEY = 'kaikei_ninyo_sort_v1';
 const sortState = (() => { try { return JSON.parse(localStorage.getItem(SORT_KEY) || '{}') || {}; } catch (e) { return {}; } })();
@@ -331,6 +331,46 @@ function sortValueOf(td) {
   if (n) return Number(n[0]);
   return t;
 }
+/* 所属の列は、所属名ではなく所属CDの順に並べる（所属CDの列は置かない）。所属名→所属CDは職員名簿・科目・任用の登録から引く */
+/** 見出しが所属の列か（「所属」「所属・業務内容」「R8年度の所属・職名」「所属名」「課」「担当課」。所属CD・コードの列は除く） */
+function isDeptHeader(th) {
+  const t = th ? th.textContent.trim() : '';
+  if (!t || /CD|コード|款項目|変更/.test(t)) return false;
+  return /所属/.test(t) || t === '課' || t === '担当課';
+}
+/** 所属名→所属CD（同じ所属名なら新しい任用のCDを使う） */
+function deptCodeTable() {
+  const m = new Map();
+  const put = (dept, code) => { const d = String(dept || '').replace(/\s+/g, ''); if (d && code != null && String(code).trim() !== '') m.set(d, String(code).trim()); };
+  DATA.staff.forEach((s) => put(s.rosterDept, s.rosterDeptCode));
+  (DATA.kamoku || []).forEach((k) => put(k.dept, k.deptCode));
+  (DATA.recruitPositions || []).forEach((r) => put(r.dept, r.deptCode));
+  DATA.appointments.slice().sort((a, b) => String(a.start).localeCompare(String(b.start))).forEach((a) => put(a.dept, a.deptCode));
+  return m;
+}
+/**
+ * 所属の列の並べ替えの値をつくる関数（表1つを並べるたびに作る）。セルの文字の先頭が知っている所属名（長いものを優先）なら所属CD、
+ * 所属CDが分からない所属は所属名（所属CDのある所属の後）、空欄は一番下
+ */
+function deptSortValueMaker() {
+  const codes = deptCodeTable();
+  const names = [...codes.keys()].sort((a, b) => b.length - a.length);
+  const memo = new Map();
+  return (td) => {
+    if (!td) return null;
+    if (td.querySelector('input, select, textarea')) return null;
+    const c = td.cloneNode(true);
+    c.querySelectorAll('button, details, .badge').forEach((x) => x.remove());
+    const text = String(td.dataset.dept != null ? td.dataset.dept : c.textContent).replace(/\s+/g, '');
+    if (!text || /^[-—－ー]$/.test(text)) return null;
+    if (memo.has(text)) return memo.get(text);
+    const name = names.find((n) => text.startsWith(n));
+    const code = name ? codes.get(name) : '';
+    const v = !code ? text : /^\d+$/.test(code) ? Number(code) : code;
+    memo.set(text, v);
+    return v;
+  };
+}
 /** 見出しの名前（年度の数字は除く。年度を切り替えても同じ列とみなす） */
 const sortLabel = (th) => th.textContent.trim().replace(/[RH]?\d+/g, '');
 function compareSortValues(x, y) {
@@ -346,7 +386,8 @@ function sortedRows(original, key, ths) {
   if (st && (!ths[st.col] || (st.label && sortLabel(ths[st.col]) !== st.label))) { delete sortState[key]; saveSortState(); return original; }
   if (!st || !ths[st.col].textContent.trim()) return original;
   const sign = st.dir === 'desc' ? -1 : 1;
-  const rows = original.map((tr, i) => ({ tr, i, v: sortValueOf(tr.cells[st.col]) }));
+  const valueOf = isDeptHeader(ths[st.col]) ? deptSortValueMaker() : sortValueOf;
+  const rows = original.map((tr, i) => ({ tr, i, v: valueOf(tr.cells[st.col]) }));
   rows.sort((a, b) => {
     // 空欄は昇順・降順とも一番下
     if (a.v == null || b.v == null) return (a.v == null) - (b.v == null) || a.i - b.i;
@@ -363,6 +404,8 @@ function enableSort(box, key, opts = {}) {
   if (!table) return;
   const ths = [...table.querySelectorAll('thead th')];
   const tbody = table.tBodies[0];
+  if (!tbody) return;
+  table.dataset.sortWired = '1';
   const original = opts.original || [...tbody.rows];
   const apply = (move = true) => {
     const st = sortState[key];
@@ -377,8 +420,10 @@ function enableSort(box, key, opts = {}) {
   };
   ths.forEach((th, i) => {
     if (!th.textContent.trim() || th.textContent.trim() === '操作') return; // 操作ボタンの列は並べ替えない
+    if (opts.only && !opts.only(th)) return;
     th.classList.add('sortable');
-    th.title = '押すと昇順、もう一度押すと降順、もう一度押すと元の並びに戻ります';
+    th.title = isDeptHeader(th) ? '押すと所属CDの順（昇順）、もう一度押すと降順、もう一度押すと元の並びに戻ります'
+      : '押すと昇順、もう一度押すと降順、もう一度押すと元の並びに戻ります';
     th.onclick = (e) => {
       if (e.target.closest('select, input, button, a')) return;
       const st = sortState[key];
@@ -392,7 +437,8 @@ function enableSort(box, key, opts = {}) {
   // 列が入れ替わった（見出しが違う）ときは並べ替えを解除する
   const st = sortState[key];
   if (st && (!ths[st.col] || (st.label && sortLabel(ths[st.col]) !== st.label))) { delete sortState[key]; saveSortState(); }
-  apply(!opts.presorted);
+  // 並べ替えていない表は、行はもう元の並びなので動かさない（描くたびに全部の行を入れ直さない）
+  apply(!opts.presorted && !!sortState[key]);
 }
 /*
  * 大きな表を少しずつ描く：行は画面の外でまとめて組み立て（並べ替えの状態も先に反映）、最初の行だけすぐ表示し、
@@ -1167,6 +1213,36 @@ function renderSwitchBanner() {
     }
     showToast('手続き済みにしました。');
   }));
+}
+/*
+ * どの画面の表でも、所属の見出しを押すと所属CDの順に並べ替える（職員台帳・任用一覧・年目は全部の列が並べ替えられる）。
+ * 表が画面に入ったら自動で付ける。入力欄の表（一括登録・募集職種一覧など）は並びに意味があるので付けない。
+ */
+function wireDeptSort(table) {
+  if (!table || table.dataset.sortWired || !table.tHead || !table.tBodies[0]) return;
+  const ths = [...table.tHead.querySelectorAll('th')];
+  const col = ths.findIndex(isDeptHeader);
+  if (col < 0) return;
+  const first = table.tBodies[0].rows[0];
+  if (!first || (first.cells[col] && first.cells[col].querySelector('input, select, textarea'))) return;
+  const holder = table.closest('[id]');
+  const key = `dept:${holder ? holder.id : ''}:${ths.map(sortLabel).join('|')}`;
+  enableSort(table.closest('.table-wrap') || table.parentNode, key, { only: isDeptHeader });
+}
+function initDeptSort() {
+  const scan = (root) => {
+    if (root.tagName === 'TABLE') wireDeptSort(root);
+    else root.querySelectorAll('table').forEach(wireDeptSort);
+  };
+  new MutationObserver((list) => {
+    for (const m of list) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1 || /^(TR|TD|TH|TBODY|THEAD|OPTION|SPAN|BUTTON|SMALL|STRONG|LABEL|INPUT|BR|A)$/.test(n.tagName)) continue;
+        scan(n);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+  scan(document.body);
 }
 /* ------------------------------------------------------------
  * やり残しの知らせ（画面上部）：退職者の退職手続き・新規採用者の資格取得手続き
@@ -6890,6 +6966,7 @@ function init() {
     input.oninput = () => filterStaffRows(input.dataset.personFilter, true);
   });
   document.getElementById('intent-search').oninput = renderIntent;
+  initDeptSort();
   initTabs();
   initGuide();
   initTodoBanner();
