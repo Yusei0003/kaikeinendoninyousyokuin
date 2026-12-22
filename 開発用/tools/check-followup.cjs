@@ -99,7 +99,7 @@ async function run() {
     await reset();await paste(row(99,'B'));await p.uncheck('#import-create-staff');
     assert(await p.isDisabled('#btn-import-run'));assert.match(await p.innerText('#hyoka-unregistered'),/0099/);
     await paste(row(99,'B'),row(2,'D'));assert(!await p.isChecked('#import-create-staff'));
-    assert.equal(await p.innerText('#hyoka-import-count'),'1');await shot('held','#hyoka-unregistered');await runImport();
+    assert.equal(await p.innerText('#hyoka-import-count'),'1');await shot('auto-off','#hyoka-unregistered');await runImport();
     assert.equal((await data()).staff.length,6);assert.equal((await ev('s2')).overall,'D');
     await paste(row(99,'B'),row(99,'B'));await p.check('#import-create-staff');
     assert.match(await p.innerText('#import-preview'),/自動追加\s*1人/);await runImport();
@@ -120,6 +120,7 @@ async function run() {
       await p.fill('#f-dept','取消予定課');await wait(700);assert.equal((await drafts())[0].values.dept,'取消予定課');
       await p.fill('#f-dept','');
       if(mode==='auto')await wait(700);
+      if(mode==='auto')assert.equal((await drafts()).length,0);
       if(mode!=='reload'){await click('#modal-close');assert(!await p.isVisible('#modal'))}
       await p.reload();await resume();assert.equal(await p.inputValue('#f-dept'),'');
     }
@@ -160,6 +161,63 @@ async function run() {
     await p.fill('#f-birth','1990-04-01');await p.fill('#f-retireDate','');await p.fill('#f-hireDate','2090-04-01');await submit();
     assert.equal((await data()).staff[0].hireDate,'2090-04-01');assert(!(await data()).staff[0].rehireConfirmed);
     log('日付の矛盾、再採用の明示確認・日付変更後の再確認、台帳編集と将来の採用を照合');
+    // 通常の人事評価様式にも同じ保留・選択ルールを適用する。
+    const simple=async(kind,rows)=>{
+      await tab('import');await p.selectOption('#import-kind',kind);
+      await p.fill('#import-text',rows.map(r=>r.join('\t')).join('\n'));
+      const load=async()=>{await click('#btn-import-paste');await p.waitForSelector('#btn-import-run');};
+      if(kind==='evaluations')await measure('人事評価様式の重複確認',load);
+      else await load();
+    };
+    const additional={};
+    const measure=async(label,fn)=>{
+      const start=performance.now();
+      await fn();
+      await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+      (additional[label] ||= []).push(Math.round(performance.now()-start));
+    };
+    for(let i=0;i<5;i++){
+      await reset();
+      const list=[['0001','試験 職員1',fy,'B','確認した所見'],['0001','試験 職員1',fy,'D','別の所見']];
+      await simple('evaluations',[['職員番号','氏名','年度','総合評価','所見'],...(i%2?list.reverse():list)]);
+      assert(await p.isDisabled('#btn-import-run'));
+      assert.match(await p.innerText('#hyoka-dup-box'),/確認した所見/);
+      await measure('人事評価様式の採用行選択',()=>p.check('#hyoka-dup-0-'+(i%2?1:0)));
+      if(!i)await shot('simple','#hyoka-dup-box');
+      await runImport();assert.equal((await ev('s1')).overall,'B');assert.equal((await ev('s1')).comment,'確認した所見');
+      await simple('staff',[['職員番号','氏名','生年月日'],['0099','未来 花子','2099/01/01']]);
+      assert(await p.isDisabled('#btn-import-run'));assert.match(await p.innerText('#import-preview'),/未来の日付/);
+      await simple('meibo',[['番号','区分CD','区分名','氏名','生年月日','採用日','退職日'],['0099','01','会計年度任用職員','架空 新人','1980/01/01','2026/04/01','2025/03/31']]);
+      assert(await p.isDisabled('#btn-import-run'));assert.match(await p.innerText('#import-preview'),/過去の退職歴/);
+      if(!i)await shot('hold-date','#btn-import-run');
+    }
+    log('additional',JSON.stringify(additional));
+    await blank();
+    await simple('meibo',[['番号','区分CD','区分名','氏名','生年月日'],['0007','01','会計年度任用職員','架空 甲','1999/01/01'],['0007','01','会計年度任用職員','架空 乙','1987/02/03']]);
+    assert(await p.isDisabled('#btn-import-run'));assert.match(await p.innerText('#import-preview'),/原本内で職員番号が重複/);
+    await shot('dupno','#btn-import-run');
+    await blank();await click('[data-work=roster]');
+    await p.fill('#modal #import-text','番号\t区分CD\t区分名\t氏名\t生年月日\n0007\t01\t会計年度任用職員\t架空 甲\t1999/01/01\n0008\t01\t会計年度任用職員\t架空 乙\t1987/02/03');
+    await click('#modal #btn-import-paste');await click('#modal #btn-import-run');
+    const field=p.locator('[data-bulk-row] .bulk-in[data-k="dept"]');
+    await field.first().waitFor();assert.equal(await field.count(),2);
+    await field.first().fill('消去');await field.last().fill('残す');await wait(570);
+    assert.equal((await drafts()).length,2);
+    await field.first().fill('');await click('#modal-close');await click('[data-guard=save]');
+    assert.deepEqual((await drafts()).map(d=>d.values.dept),['残す']);
+    refuse=true;await click('#btn-header-backup');refuse=false;
+    assert.match(dialogs.at(-1),/下書きが1件.*含まれません/s);
+    assert.deepEqual((await drafts()).map(d=>d.values.dept),['残す']);
+    log('通常の人事評価、名簿の日付、番号重複、一括下書きとバックアップ中止を照合');
+    await tab('staff');
+    const draftRow = p.locator('#staff-table tbody tr').filter({hasText:'架空 乙'});
+    assert.match(await draftRow.innerText(),/下書きあり/);
+    await draftRow.locator('[data-hire-resume]').click();
+    assert.equal(await p.inputValue('#f-dept'),'残す');
+    await p.fill('#f-dept','破棄');await click('#modal-close');await click('[data-guard=discard]');
+    assert.match(await draftRow.innerText(),/任用未登録/);
+    assert.doesNotMatch(await draftRow.innerText(),/下書きあり/);
+    log('下書きの破棄直後に職員台帳の行が更新されることを照合');
     assert.deepEqual(errors,[]);
   }finally{await browser.close()}
 }

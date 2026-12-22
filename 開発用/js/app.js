@@ -484,6 +484,7 @@ function openModal(title, bodyHtml, { wide } = {}) {
  */
 function closeModal(force) {
   if (force !== true && modalGuard && !modalGuard.canClose()) return false;
+  if (modalGuard && !staleTabs.has('staff')) refreshDraftBadges();
   modalGuard = null;
   const interrupted = force !== true && document.querySelector('#modal-body .hire-resume-hint') && pendingHires().length;
   if (interrupted) showToast('職員台帳には登録済みです。「任用の登録を再開」または職員台帳の「②任用を登録」から続けられます。');
@@ -519,6 +520,7 @@ function hireDraftCount() { return Object.values(readHireDrafts()).filter((d) =>
 function writeHireDrafts(o) {
   if (staleTab) return false;
   try { localStorage.setItem(HIRE_DRAFT_STORE, JSON.stringify(o)); } catch (e) { return false; }
+  localStorageDraftVersion += 1;
   updateDraftNotices();
   return true;
 }
@@ -1471,6 +1473,23 @@ function openStaffForm(staff, afterSave, preset, opts = {}) {
     if (inp) inp.addEventListener('change', () => showDateIssues(dateForm.collect(), false));
   });
 }
+// 下書きの有無だけの変更で台帳全体を作り直さない。表示対象が変わる場合は通常の再描画へ。
+let staffPendingIds = new Set();
+let localStorageDraftVersion = 0;
+function refreshDraftBadges() {
+  const pending = resumeTargets();
+  if (pending.length !== staffPendingIds.size || pending.some(x => !staffPendingIds.has(x.staff.id))) {
+    staleTabs.add('staff');
+    return;
+  }
+  const drafts = new Set(pending.filter(x => x.draft).map(x => x.staff.id));
+  document.querySelectorAll('#staff-table [data-hire-resume]').forEach(button => {
+    const saved = drafts.has(button.dataset.hireResume);
+    button.textContent = saved ? '②任用の登録を再開' : '②任用を登録';
+    const badge = button.closest('tr').querySelector('[data-draft-badge]');
+    if (badge) badge.textContent = saved ? '任用の入力途中（下書きあり）' : '任用未登録';
+  });
+}
 function renderStaff() { return C.withStaffIndex(DATA, renderStaffBody); }
 function renderStaffBody() {
   const q = document.getElementById('staff-search').value.trim();
@@ -1480,6 +1499,8 @@ function renderStaffBody() {
   const inFy = (sid) => DATA.appointments.find((a) => a.staffId === sid && a.status !== 'canceled' && a.start && C.fiscalYearOf(a.start) === fy);
   // 任用の登録が済んでいない職員（新規採用の続き）は、年度で絞っていても表示する。年度で絞って表示しない該当者は人数を出す
   const resume = new Map(resumeTargets().map((x) => [x.staff.id, x]));
+  staffPendingIds = new Set(resume.keys());
+  const draftSnapshot = localStorageDraftVersion;
   const found = C.staffSearch(DATA, fy, q, fyOnly, [...resume.keys()]);
   const list = found.shown.slice().sort((a, b) => String(a.kana || a.name).localeCompare(String(b.kana || b.name), 'ja'));
   const noteEl = document.getElementById('staff-hidden-note');
@@ -1510,14 +1531,14 @@ function renderStaffBody() {
           <button type="button" class="btn-danger" data-del="${s.id}">削除</button></details>
         </div></td><td>${escapeHtml(s.kana)}</td>
         <td>${GENDER_LABEL[s.gender || ''] || dash}</td><td>${s.birth ? C.toWarekiShort(s.birth) : dash}</td><td>${s.hireDate ? C.toWarekiShort(s.hireDate) : dash}</td>
-        <td>${fa ? `${escapeHtml(fa.dept)} ${escapeHtml(fa.title)}` : resume.has(s.id) ? (resume.get(s.id).draft ? '<span class="badge warn">任用の入力途中（下書きあり）</span>' : '<span class="badge warn">任用未登録</span>') : '<span class="muted">—</span>'}</td>
+        <td>${fa ? `${escapeHtml(fa.dept)} ${escapeHtml(fa.title)}` : resume.has(s.id) ? (resume.get(s.id).draft ? '<span class="badge warn" data-draft-badge>任用の入力途中（下書きあり）</span>' : '<span class="badge warn" data-draft-badge>任用未登録</span>') : '<span class="muted">—</span>'}</td>
         <td>${(() => { const f = [s.hireDate, appts.length ? appts[0].start : ''].filter((x) => C.parseISO(x)).sort()[0]; return f ? C.toWarekiShort(f) : '<span class="muted">—</span>'; })()}</td>
         <td>${sy == null ? '<span class="muted">—</span>' : sy === 0 ? '初年' : `${sy}年`}</td>
         <td>${fys.size}年度</td>
         <td>${evs[0] ? `${C.fyLabel(Number(evs[0].fiscalYear))}：${escapeHtml(evs[0].overall || '—')}` : '<span class="muted">—</span>'}</td>
         </tr>`;
     }),
-    { sortKey: 'staff', emptyText: !DATA.staff.length ? '職員が登録されていません。「職員を追加」または「Excel取込」から登録してください。'
+    { sortKey: 'staff', onDone: () => { if (draftSnapshot !== localStorageDraftVersion) refreshDraftBadges(); }, emptyText: !DATA.staff.length ? '職員が登録されていません。「職員を追加」または「Excel取込」から登録してください。'
       : found.hidden.length ? `${C.fyLabel(fy)}に任用のある職員には該当する人がいません（上の「全員を表示」で、ほかの年度の職員・退職者も探せます）。` : '該当する職員がいません。' },
   );
   // 行のボタンは表全体で1つの受け口にする（まだ表示していない行にも効く）
@@ -2256,6 +2277,14 @@ function openAppointForm(appt, preset = {}, opts = {}) {
       const cur = form.collect();
       if (cur.staffId && cur.staffId !== hireStaffId) return false;
       const s = JSON.stringify(cur);
+      // 下書きがなかった人がすべて元に戻したら、空の下書きは数えない。
+      if (!restoredDraft && !failed && s === baseline) {
+        if (draftKey && !dropHireDraftKeys([draftKey])) { showDraftStatus(false); return false; }
+        draftKey = null;
+        lastSaved = s;
+        document.getElementById('draft-save-status')?.remove();
+        return true;
+      }
       const key = saveHireDraft(hireStaffId, cur, fy, draftKey);
       if (key) { draftKey = key; lastSaved = s; }
       return !!key;
@@ -2289,7 +2318,7 @@ function openAppointForm(appt, preset = {}, opts = {}) {
         });
         return false;
       },
-      autosave: () => { clearTimeout(t); if (pendingSync()) saveNow(); },
+      autosave: () => { clearTimeout(t); return !pendingSync() || saveNow(); },
       markFailed: () => { failed = true; },
     };
     modalGuard = guard;
@@ -3097,6 +3126,14 @@ function openHireAppointTable({ title, rows, intro, flow, note, draftable }) {
     const dirtyRows = () => rows.filter((r) => rowTr(r) && (cur(r) !== r.baseline || cur(r) !== r.lastSaved));
     const saveRows = saveRowsNow = (list) => (list || needSync()).every((r) => {
       const s = cur(r);
+      if (!bulkFailed && !r.draftBase && s === r.baseline) {
+        if (r.draftKey && !dropHireDraftKeys([r.draftKey])) { showDraftStatus(false); return false; }
+        r.draftKey = null;
+        r.lastSaved = s;
+        if (hireDraftCount()) showDraftStatus(true);
+        else document.getElementById('draft-save-status')?.remove();
+        return true;
+      }
       const key = saveHireDraft(r.id, { ...(r.draftBase || {}), ...rowVals(rowTr(r)) }, rowFy(r), r.draftKey);
       if (key) { r.draftKey = key; r.lastSaved = s; }
       return !!key;
@@ -3123,7 +3160,7 @@ function openHireAppointTable({ title, rows, intro, flow, note, draftable }) {
         });
         return false;
       },
-      autosave: () => { clearTimeout(t); if (needSync().length) saveRows(); },
+      autosave: () => { clearTimeout(t); return saveRows(); },
     };
     modalGuard = bulkGuard;
   }
@@ -3372,7 +3409,16 @@ function loadImportWorkbook(wb, fileName, delimiter) {
   }
 }
 function renderImportPreview() {
-  if (importState) importState.previewFy = currentFy();
+  if (importState) {
+    importState.previewFy = currentFy();
+    const key = JSON.stringify([impEl('import-kind').value, impEl('import-sheet').value, currentFy()]);
+    if (importState.choiceKey !== key || importState.snapshot !== lastRaw) {
+      importState.choiceKey = key;
+      importState.dupChoice = {};
+      importState.yearsChoice = {};
+    }
+    importState.snapshot = lastRaw;
+  }
   renderImportPreviewInner();
   // 新規採用の流れ（①）から開いたときは、取り込んだらそのまま ② へ進む
   const run = importRoot && inlineFlow ? impEl('btn-import-run') : null;
@@ -3428,12 +3474,15 @@ function renderImportPreviewInner() {
   const used = Object.keys(res.map);
   const header = sheetRows(ws)[res.headerRow] || [];
   const mapping = used.map((f) => `<li>${escapeHtml(schema.fields[f][0])} ← 「${escapeHtml(header[res.map[f]])}」列</li>`).join('');
-  const plan = planImport(kind, res.records, createStaffOn(kind));
+  const selection = kind === 'evaluations' ? hyokaSelection(res.records, createStaffOn(kind)) : null;
+  const plan = planImport(kind, selection ? selection.recs : res.records, createStaffOn(kind));
+  if (selection) plan.skip.push(...selection.held);
   const cols = used.filter((f) => f !== 'number' || kind === 'staff' || kind === 'evaluations');
-  const blocked = plan.skip.some(x => x.identity) && !plan.add && !plan.update;
+  const blocked = (selection || plan.skip.some(x => x.identity)) && !plan.add && !plan.update;
   box.innerHTML = `
     <h3>取込内容の確認</h3>
-    ${importMismatchHtml(plan.skip, kind === 'staff')}
+    ${selection ? hyokaHeldHtml(selection) : importMismatchHtml(plan.skip, kind === 'staff')}
+    ${selection && selection.merged ? '<p class="hint">同じ内容の重複 '+selection.merged+'行をまとめました。</p>' : ''}
     <div class="import-summary">
       <div><strong>見出し行：</strong>${res.headerRow + 1}行目</div>
       <div><strong>対応付けた列</strong><ul>${mapping}</ul></div>
@@ -3443,7 +3492,8 @@ function renderImportPreviewInner() {
     ${tableHtml(['行', ...cols.map((f) => escapeHtml(schema.fields[f][0]))], res.records.slice(0, 50).map((r) =>
       `<tr><td>${r._row}</td>${cols.map((f) => `<td>${escapeHtml(r[f])}</td>`).join('')}</tr>`))}
     ${res.records.length > 50 ? `<p class="muted">先頭50件を表示しています（全${res.records.length}件）。</p>` : ''}
-    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${blocked ? ' disabled' : ''}>${blocked ? '取り込める行がありません' : plan.skip.some(x => x.identity) ? '保留分を除いて取り込む' : 'この内容で取り込む'}</button></div>`;
+    <div class="row-actions"><button class="btn-primary" id="btn-import-run"${blocked ? ' disabled' : ''}>${blocked ? '取り込める行がありません' : plan.skip.some(x => x.identity || x.hold) ? '保留分を除いて取り込む' : 'この内容で取り込む'}</button></div>`;
+  if (selection) bindHyokaDupChoice(box, selection);
   impEl('btn-import-run').onclick = runImport;
 }
 // 同じ原本の中で番号が重複したら、行順で採用する人を決めない。
@@ -3461,6 +3511,20 @@ function matchRosterRow(data, row, index, duplicates) {
   const m = C.matchRosterStaff(data, row, index);
   if (duplicates.has(C.searchKey(row.number))) {
     return { staff: null, candidates: m.candidates, conflict: '原本内で職員番号が重複しています。該当行をすべて保留します' };
+  }
+  if (!m.conflict) {
+    // 空欄は既存値を維持するため、更新後の組み合わせで日付を確認する。
+    const dates = {};
+    for (const key of ['birth', 'hireDate', 'retireDate']) dates[key] = row[key] || m.staff?.[key] || '';
+    const prior = m.staff?.rehireConfirmed;
+    const past = prior && dates.hireDate === prior.hireDate && dates.retireDate === prior.retireDate;
+    const issues = staffDateIssues(dates, past ? 'past' : '');
+    if (issues.length) {
+      const msg = issues.map(x => x.rehire
+        ? '退職日が採用日より前です。過去の退職歴の場合は、職員台帳で本人と両方の日付を確認して登録してから、再度取り込んでください。'
+        : x.msg).join(' ');
+      return { ...m, staff: null, conflict: msg };
+    }
   }
   return m;
 }
@@ -3629,7 +3693,8 @@ function importMismatchHtml(skips, roster = false) {
  * 3) 同一職員・同年度・同じ期（期なし同士を含む）の行は、内容が完全に同じなら1件、異なる回答は選ばれるまで全行保留
  */
 const HYOKA_DIFF_FIELDS = [['grade', '評語'], ['total', '合計点'], ['retiredMark', '退職の評価'], ['comment', '評価コメント'], ['years', '会計年度任用年数'], ['wish', '再度の任用の希望'],
-  ['retireIntent', '退職の意向'], ['retireText', '退職の意向（記載）'], ['evaluator', '評価者'], ['evaluatedAt', '評価年月日']];
+  ['retireIntent', '退職の意向'], ['retireText', '退職の意向（記載）'], ['evaluator', '評価者'], ['evaluatedAt', '評価年月日'],
+  ['overall', '総合評価'], ['ability', '能力評価'], ['performance', '業績評価'], ['recommend', '再度の任用']];
 function hyokaPeriodKey(p) {
   const s = String(p || '').normalize('NFKC').replace(/\s/g, '');
   return /上/.test(s) ? '上期' : /下/.test(s) ? '下期' : s;
@@ -3714,7 +3779,10 @@ function hyokaHeldHtml(sel) {
       <p>行の順で上書きはしません。採用する行を選んでください。選ぶまでその組は取り込まず、ほかの行は取り込めます（完全に同じ内容の行は1件にまとめます）。</p>
       ${sel.groups.map((g, gi) => {
     const diffs = HYOKA_DIFF_FIELDS.filter(([f]) => new Set(g.variants.map((v) => JSON.stringify(v.rec[f]))).size > 1).map(([, l]) => l);
-    const cell = (r) => `評語 ${escapeHtml(r.retiredMark ? '退職' : r.grade || '—')}${r.total !== '' ? `（${r.total}点）` : ''}／年数 ${r.years === '' ? '空欄' : `${r.years}年目`}／希望 ${r.wish === 'yes' ? '希望する' : r.wish === 'no' ? '希望しない' : escapeHtml(r.wishRaw || '空欄')}／退職の意向 ${r.retireIntent ? `あり（${escapeHtml(r.retireText)}）` : 'なし'}${r.comment ? `<br><small>コメント：${escapeHtml(r.comment)}</small>` : ''}${r.evaluator ? `<br><small>${escapeHtml(r.evaluator)}</small>` : ''}${r.evaluatedAt ? `／評価日 ${escapeHtml(r.evaluatedAt)}` : ''}`;
+    const cell = (r) => 'overall' in r
+      ? [['総合評価',r.overall], ['能力',r.ability], ['業績',r.performance], ['再度の任用',C.RECOMMEND_LABEL[r.recommend]], ['評価者',r.evaluator], ['所見',r.comment]]
+        .map(([label,value]) => label+' '+escapeHtml(value || '—')).join('／')
+      : `評語 ${escapeHtml(r.retiredMark ? '退職' : r.grade || '—')}${r.total !== '' ? `（${r.total}点）` : ''}／年数 ${r.years === '' ? '空欄' : `${r.years}年目`}／希望 ${r.wish === 'yes' ? '希望する' : r.wish === 'no' ? '希望しない' : escapeHtml(r.wishRaw || '空欄')}／退職の意向 ${r.retireIntent ? `あり（${escapeHtml(r.retireText)}）` : 'なし'}${r.comment ? `<br><small>コメント：${escapeHtml(r.comment)}</small>` : ''}${r.evaluator ? `<br><small>${escapeHtml(r.evaluator)}</small>` : ''}${r.evaluatedAt ? `／評価日 ${escapeHtml(r.evaluatedAt)}` : ''}`;
     return `<fieldset class="hyoka-dup-group" data-dup-key="${escapeHtml(g.key)}"><legend>${escapeHtml(g.number)} ${escapeHtml(g.name)}　${fyShort(g.fy)}年度 ${g.period ? escapeHtml(g.period) : '（期なし）'}　<span class="muted">違い：${diffs.length ? diffs.map(escapeHtml).join('・') : '内容'}</span></legend>
         ${g.variants.map((v, vi) => `<label class="checkbox-label"><input type="radio" name="hyoka-dup-${gi}" id="hyoka-dup-${gi}-${vi}" data-dup-group="${gi}" value="${v.rec._row}"${g.chosen === String(v.rec._row) ? ' checked' : ''}> 原本 ${v.rows.join('・')}行目：${cell(v.rec)}</label>`).join('')}
         <label class="checkbox-label"><input type="radio" name="hyoka-dup-${gi}" id="hyoka-dup-${gi}-none" data-dup-group="${gi}" value="none"${g.chosen === 'none' ? ' checked' : ''}> どれも取り込まない</label></fieldset>`;
@@ -3740,9 +3808,6 @@ function renderHyokaPreview(box, ws) {
   importState.result = res;
   importState.kind = 'hyoka';
   if (res.error) { box.innerHTML = `<p class="error-text">${escapeHtml(res.error)}</p>`; return; }
-  // 原本（シート）・年度が変わったら、前の選択（年数・同一期の回答）は破棄する
-  const choiceKey = `${impEl('import-sheet').value}|${currentFy()}`;
-  if (importState.choiceKey !== choiceKey) { importState.choiceKey = choiceKey; importState.dupChoice = {}; importState.yearsChoice = {}; }
   const sel = hyokaSelection(res.records, hyokaCreateStaff());
   const matches = sel.matches;
   const held = sel.held.filter((x) => x.identity);
@@ -4107,11 +4172,19 @@ function runImport() {
   invalidateYearPreview();
   if (!importState || !importState.result) return;
   const { kind, result } = importState;
+  if (importState.snapshot !== lastRaw) {
+    renderImportPreview();
+    impEl('import-preview').insertAdjacentHTML('afterbegin', '<p role="alert" class="warn-text">登録データが変わりました。取込内容をもう一度確認してください。</p>');
+    return;
+  }
   // 「全員分の名簿」のチェックは、結果を表示すると消えるので先に読む
   const rosterFull = kind === 'meibo' && !!(impEl('import-roster-full') && impEl('import-roster-full').checked);
   const snap = JSON.stringify(DATA);
   const prevSaved = dataSaved;
-  const res = planImport(kind, result.records, createStaffOn(kind), true);
+  const selection = kind === 'evaluations' ? hyokaSelection(result.records, createStaffOn(kind)) : null;
+  if (selection && !selection.recs.length) return;
+  const res = planImport(kind, selection ? selection.recs : result.records, createStaffOn(kind), true);
+  if (selection) res.skip.push(...selection.held);
   if (!res.add && !res.update && res.skip.some(x => x.identity || x.hold)) {
     renderImportPreview();
     return;
@@ -4132,6 +4205,11 @@ function runImport() {
   initFiscalYearPicker();
   box.innerHTML = `<p class="success-text">取込が完了しました：新規 ${res.add}件／更新 ${res.update}件／スキップ ${res.skip.length + result.skipped.length}件${res.newStaff ? `／職員を自動追加 ${res.newStaff}人` : ''}</p>`;
   box.innerHTML += importMismatchHtml(res.skip, kind === 'meibo' || kind === 'staff');
+  if (selection) {
+    const skipped = selection.held.filter(x => !x.identity);
+    if (skipped.length) box.innerHTML += '<details open><summary>取り込まなかった行</summary><ul>'+skipped.map(x => '<li>'+x.row+'行目　'+escapeHtml(x.reason)+'</li>').join('')+'</ul></details>';
+    if (selection.merged) box.innerHTML += '<p class="hint">同じ内容の重複 '+selection.merged+'行をまとめました。</p>';
+  }
   if (kind === 'jinjiNinyo') {
     const fy = currentFy();
     const touched = (res.touched || []).map(staffById).filter(Boolean);
@@ -4809,6 +4887,12 @@ function draftBackupToast() {
 let backupBusy = false;
 async function doBackup() {
   if (backupBusy) return;
+  if (modalGuard && modalGuard.autosave() === false) {
+    alert('下書きを保存できません。入力画面を閉じず、保存状況を確認してください。');
+    return;
+  }
+  const n = hireDraftCount();
+  if (n && !confirm('任用の下書きが'+n+'件あります。JSONバックアップには含まれません。\n別の端末に引き継ぐには、キャンセルして「任用の登録を再開」から登録を済ませてください。\n\n登録済みのデータだけを保存しますか？')) return;
   backupBusy = true;
   try {
     const name = backupFileName();

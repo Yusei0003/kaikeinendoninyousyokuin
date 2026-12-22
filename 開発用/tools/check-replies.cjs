@@ -187,7 +187,7 @@ async function run() {
     };
     await reset();await tab('staff');await quota(true);
     const edit=p.locator('#staff-table [data-edit=s1]');
-    const rect=await edit.boundingBox();
+    await shot('staff-view','#staff-table');const rect=await edit.boundingBox();
     assert(rect.width>=40 && rect.x>=0 && rect.x+rect.width<=p.viewportSize().width);
     assert(!await p.isVisible('#staff-table [data-del=s1]'));
     await click('#staff-table details:has([data-del=s1]) summary');await click('#staff-table [data-del=s1]');
@@ -211,7 +211,7 @@ async function run() {
     assert(await p.isDisabled('#btn-import-run'));assert.match(await p.innerText('#import-preview'),/原本内で職員番号が重複/);
     await paste('hyoka','職員番号\t氏名\t評価\t会計年度任用年数\t再度の任用の希望\n0001\t試験 職員1\tC\t1\t希望しない');
     await click('#fy-chips [data-fy="'+(fy-1)+'"]');assert(!await p.isVisible('#btn-import-run'));
-    await click('#btn-preview-year');assert(await p.isEnabled('#btn-import-run'));
+    await shot('year','#btn-preview-year');await click('#btn-preview-year');assert(await p.isEnabled('#btn-import-run'));
     await click('#fy-chips [data-fy="'+fy+'"]');assert(!await p.isVisible('#btn-import-run'));
     assert.deepEqual((await data()).evaluations,seed.evaluations);
     await paste('meibo',roster);assert(await p.isDisabled('#btn-import-run'));
